@@ -1,1383 +1,430 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="zh-Hant">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SyncTranslate AI - 雙向同步反白與極速詞典翻譯器</title>
-    <!-- 內聯 SVG Favicon 避免本機開啟時出現 favicon.ico 404 錯誤 -->
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a73e8'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'%3E文%3C/text%3E%3C/svg%3E">
-    <!-- 載入 Tailwind CSS -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- 載入 Google Fonts (Inter 與 Noto Sans TC) -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <!-- 載入 Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
-                    },
-                    colors: {
-                        brand: {
-                            50: '#eff6ff',
-                            100: '#dbeafe',
-                            200: '#bfdbfe',
-                            500: '#3b82f6',
-                            600: '#1a73e8',
-                            700: '#1d4ed8',
-                        }
-                    },
-                    boxShadow: {
-                        'google': '0 1px 3px 0 rgba(60,64,67,0.15), 0 4px 8px 3px rgba(60,64,67,0.08)',
-                        'popover': '0 12px 28px -4px rgba(15, 23, 42, 0.16), 0 4px 10px -2px rgba(15, 23, 42, 0.08)',
-                    }
-                }
-            }
-        }
-    </script>
-    <style>
-        /* 自訂捲動條與選取樣式 */
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
-        ::-webkit-scrollbar-track {
-            background: transparent;
-        }
-        ::-webkit-scrollbar-thumb {
-            background: #cbd5e1;
-            border-radius: 9999px;
-        }
-        ::-webkit-scrollbar-thumb:hover {
-            background: #94a3b8;
-        }
-
-        /* 原生文字選取色彩優化 */
-        ::selection {
-            background-color: #1a73e8;
-            color: #ffffff;
-        }
-
-        /* 同步反白高亮樣式 */
-        .sync-highlight {
-            background-color: rgba(219, 234, 254, 0.9) !important;
-            color: #172554 !important;
-            box-shadow: 0 0 0 1px #93c5fd, 0 2px 6px rgba(26, 115, 232, 0.12);
-            border-left: 3px solid #1a73e8 !important;
-        }
-
-        /* 氣泡框進場動畫 */
-        @keyframes popIn {
-            0% {
-                opacity: 0;
-                transform: translateY(4px) scale(0.98);
-            }
-            100% {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
-        .animate-pop-in {
-            animation: popIn 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-
-        /* 串流打字閃爍游標 */
-        @keyframes blink {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0; }
-        }
-        .streaming-cursor::after {
-            content: '▋';
-            display: inline-block;
-            margin-left: 2px;
-            color: #1a73e8;
-            animation: blink 0.8s infinite;
-            font-size: 0.85em;
-        }
-
-        /* 載入骨架屏閃爍 */
-        @keyframes shimmer {
-            0% { background-position: -200% 0; }
-            100% { background-position: 200% 0; }
-        }
-        .skeleton {
-            background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
-            background-size: 200% 100%;
-            animation: shimmer 1.5s infinite;
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>雙向同步對照與自動翻譯</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .line-row {
+      padding: 6px 10px;
+      border-radius: 6px;
+      transition: background-color 0.12s ease;
+      line-height: 1.75;
+      min-height: 2.2em;
+    }
+    .line-row.synced-active {
+      background-color: #dbeafe;
+      outline: 1px solid #93c5fd;
+    }
+    #lookup-popover {
+      position: fixed;
+      z-index: 50;
+      max-width: 320px;
+      display: none;
+    }
+  </style>
 </head>
-<body class="bg-[#f8f9fa] text-slate-800 min-h-screen flex flex-col font-sans antialiased selection:bg-brand-600 selection:text-white">
-
-    <!-- 頂部導覽列 -->
-    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-            <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-xl bg-brand-600 flex items-center justify-center text-white shadow-sm">
-                    <i data-lucide="languages" class="w-5 h-5"></i>
-                </div>
-                <div class="flex items-baseline gap-2">
-                    <span class="text-xl font-semibold tracking-tight text-slate-800">Sync<span class="text-brand-600">Translate</span></span>
-                    <span class="hidden sm:inline-flex items-center gap-1 text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <i data-lucide="zap" class="w-3 h-3 fill-emerald-500 text-emerald-500"></i>
-                        <span>極速串流 & 0ms 快取版</span>
-                    </span>
-                </div>
-            </div>
-
-            <!-- 操作提示與功能按鈕 -->
-            <div class="flex items-center gap-2 sm:gap-3">
-                <div class="hidden xl:flex items-center gap-1.5 text-xs text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full">
-                    <i data-lucide="mouse-pointer-click" class="w-3.5 h-3.5 text-brand-600"></i>
-                    <span>提示：反白左側原文即同步高亮譯文，並透過 <b>SSE 串流 / 快取</b> 秒出詞義</span>
-                </div>
-                <button id="btnOpenSettings" title="設定 Gemini API Key" class="relative text-xs sm:text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors border border-slate-200 bg-white flex items-center gap-1.5">
-                    <span id="apiKeyStatusDot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
-                    <i data-lucide="settings" class="w-4 h-4 text-slate-500"></i>
-                    <span id="apiKeyBtnLabel">API Key 設定</span>
-                </button>
-                <button id="btnLoadSample" class="text-xs sm:text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 border border-slate-200 bg-white">
-                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-                    <span class="hidden sm:inline">載入預設範例</span>
-                </button>
-            </div>
-        </div>
-        <!-- 本機未設定 API Key 時的友善提醒橫幅 -->
-        <div id="apiKeyBanner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
-            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                    <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
-                    <span>目前偵測為本機/獨立開啟模式且尚未設定 <b>Gemini API Key</b>（預設範例與快取單詞仍可直接試用，翻譯新內容前請先設定金鑰）。</span>
-                </div>
-                <button id="btnBannerSetupKey" class="font-semibold text-amber-800 underline hover:text-amber-950 shrink-0">
-                    立即設定 API Key →
-                </button>
-            </div>
-        </div>
-    </header>
-
-    <!-- 主內容區 -->
-    <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col">
-        
-        <!-- 語言切換與功能列 -->
-        <div class="bg-white rounded-t-2xl border border-slate-200 border-b-0 shadow-sm px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            
-            <!-- 左側：來源語言選擇 -->
-            <div class="flex items-center gap-1 flex-1 min-w-[220px] overflow-x-auto no-scrollbar" id="sourceLangTabs">
-                <button data-lang="auto" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">自動偵測</button>
-                <button data-lang="vi" class="lang-tab-src px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap">越南文</button>
-                <button data-lang="en" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">英文</button>
-                <button data-lang="ja" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">日文</button>
-                <button data-lang="ko" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">韓文</button>
-                <button data-lang="fr" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">法文</button>
-                <button data-lang="zh-TW" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">繁體中文</button>
-            </div>
-
-            <!-- 中間：互換語言按鈕 -->
-            <div class="flex items-center justify-center">
-                <button id="btnSwapLang" title="互換語言" class="p-2 rounded-full text-slate-500 hover:text-brand-600 hover:bg-slate-100 active:scale-95 transition-all">
-                    <i data-lucide="arrow-left-right" class="w-4 h-4"></i>
-                </button>
-            </div>
-
-            <!-- 右側：目標語言選擇 -->
-            <div class="flex items-center justify-end gap-1 flex-1 min-w-[220px] overflow-x-auto no-scrollbar" id="targetLangTabs">
-                <button data-lang="zh-TW" class="lang-tab-tgt px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap">繁體中文</button>
-                <button data-lang="en" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">英文</button>
-                <button data-lang="ja" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">日文</button>
-                <button data-lang="ko" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">韓文</button>
-                <button data-lang="vi" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">越南文</button>
-            </div>
-        </div>
-
-        <!-- 雙欄翻譯主卡片 -->
-        <div class="bg-white rounded-b-2xl border border-slate-200 shadow-google grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 flex-1 min-h-[520px] relative">
-            
-            <!-- ==================== 左欄：原文區 ==================== -->
-            <div class="flex flex-col relative bg-white rounded-bl-2xl">
-                <!-- 左欄頂部工具列 (模式切換與清空) -->
-                <div class="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                    <div class="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-lg">
-                        <button id="btnModeRead" class="px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-brand-600 shadow-sm transition-all flex items-center gap-1.5">
-                            <i data-lucide="highlighter" class="w-3.5 h-3.5"></i>
-                            <span>對照選取模式</span>
-                        </button>
-                        <button id="btnModeEdit" class="px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5">
-                            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-                            <span>編輯原文模式</span>
-                        </button>
-                    </div>
-
-                    <div class="flex items-center gap-1.5">
-                        <span id="cacheCountBadge" class="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md" title="記憶體快取詞彙數量">
-                            快取: 0 詞
-                        </span>
-                        <button id="btnClear" title="清空內容" class="p-1.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition-colors">
-                            <i data-lucide="x" class="w-4 h-4"></i>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 原文內容容器 -->
-                <div class="flex-1 relative flex flex-col">
-                    <!-- 1. 對照閱讀模式 -->
-                    <div id="sourceReadContainer" class="flex-1 p-4 sm:p-5 overflow-y-auto max-h-[540px] space-y-1.5 text-lg leading-relaxed text-slate-800 cursor-text">
-                        <!-- 動態渲染逐行段落 -->
-                    </div>
-
-                    <!-- 2. 編輯原文模式 -->
-                    <div id="sourceEditContainer" class="hidden flex-1 flex flex-col p-4 sm:p-5">
-                        <textarea id="sourceTextarea" 
-                            class="w-full flex-1 resize-none border-0 focus:ring-0 focus:outline-none text-lg leading-relaxed text-slate-800 placeholder-slate-400 bg-transparent"
-                            placeholder="請在此輸入或貼上要翻譯的文字（支援多行歌詞、文章段落）..."></textarea>
-                        <div class="pt-3 border-t border-slate-100 flex items-center justify-between">
-                            <span id="charCount" class="text-xs text-slate-400">0 字元</span>
-                            <button id="btnTranslateNow" class="bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium px-4 py-2 rounded-xl shadow-sm transition-all flex items-center gap-2">
-                                <i data-lucide="sparkles" class="w-4 h-4"></i>
-                                <span>開始 AI 逐行翻譯</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 左欄底部功能按鈕 -->
-                <div class="px-4 py-3 border-t border-slate-100 flex items-center justify-between bg-white rounded-bl-2xl">
-                    <div class="flex items-center gap-1">
-                        <button id="btnSpeakSource" title="朗讀全部原文" class="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-50 rounded-full transition-colors flex items-center gap-1.5 text-xs font-medium">
-                            <i data-lucide="volume-2" class="w-4 h-4"></i>
-                            <span class="hidden sm:inline">朗讀原文</span>
-                        </button>
-                        <button id="btnCopySource" title="複製原文" class="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-50 rounded-full transition-colors flex items-center gap-1.5 text-xs font-medium">
-                            <i data-lucide="copy" class="w-4 h-4"></i>
-                            <span class="hidden sm:inline">複製</span>
-                        </button>
-                    </div>
-                    <span class="text-xs text-slate-400">滑鼠反白任意字詞或整句即可秒查</span>
-                </div>
-            </div>
-
-            <!-- ==================== 右欄：譯文區 ==================== -->
-            <div class="flex flex-col relative bg-[#f8fafc] rounded-br-2xl">
-                <!-- 右欄頂部狀態列 -->
-                <div class="px-4 py-2.5 border-b border-slate-200/70 flex items-center justify-between bg-slate-100/60">
-                    <div class="flex items-center gap-2">
-                        <span class="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
-                            <i data-lucide="align-left" class="w-3.5 h-3.5 text-brand-600"></i>
-                            <span>逐行同步對照譯文</span>
-                        </span>
-                        <span id="syncStatusBadge" class="hidden text-xs font-medium text-brand-700 bg-brand-100 px-2 py-0.5 rounded-full">
-                            已同步反白對應段落
-                        </span>
-                    </div>
-                    <div id="translatingSpinner" class="hidden flex items-center gap-1.5 text-xs font-medium text-brand-600">
-                        <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
-                        <span>AI 逐行翻譯中...</span>
-                    </div>
-                </div>
-
-                <!-- 譯文內容容器 -->
-                <div id="targetReadContainer" class="flex-1 p-4 sm:p-5 overflow-y-auto max-h-[540px] space-y-1.5 text-lg leading-relaxed text-slate-800">
-                    <!-- 動態渲染對應譯文段落 -->
-                </div>
-
-                <!-- 右欄底部功能按鈕 -->
-                <div class="px-4 py-3 border-t border-slate-200/70 flex items-center justify-between bg-[#f8fafc] rounded-br-2xl">
-                    <div class="flex items-center gap-1">
-                        <button id="btnSpeakTarget" title="朗讀全部譯文" class="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-100/60 rounded-full transition-colors flex items-center gap-1.5 text-xs font-medium">
-                            <i data-lucide="volume-2" class="w-4 h-4"></i>
-                            <span class="hidden sm:inline">朗讀譯文</span>
-                        </button>
-                        <button id="btnCopyTarget" title="複製全部譯文" class="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-100/60 rounded-full transition-colors flex items-center gap-1.5 text-xs font-medium">
-    <!-- API Key 設定彈窗 (持久化儲存於 localStorage: gemini_api_key) -->
-    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-slate-200 space-y-4 animate-pop-in">
-            <div class="flex items-center justify-between">
-                <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
-                    <div class="w-7 h-7 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
-                        <i data-lucide="key-round" class="w-4 h-4"></i>
-                    </div>
-                    <span>設定 Gemini API Key</span>
-                </h3>
-                <button id="btnCloseSettings" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
-            </div>
-            
-            <div id="modalAlertMessage" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl">
-                請先輸入有效的 Gemini API Key，才能進行新文章翻譯與即時單詞解析。
-            </div>
-
-            <p class="text-xs text-slate-600 leading-relaxed">
-                金鑰僅會儲存在您本機瀏覽器的 <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">localStorage</code> 中，不會上傳至任何第三方伺服器。您可以前往 
-                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-brand-600 font-semibold underline hover:text-brand-700 inline-flex items-center gap-0.5">
-                    Google AI Studio 免費取得 API Key
-                    <i data-lucide="external-link" class="w-3 h-3"></i>
-                </a>。
-            </p>
-
-            <div class="relative">
-                <input id="inputApiKey" type="password" placeholder="請貼上 AIzaSy 開頭的 Gemini API Key..." class="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono">
-                <button id="btnToggleKeyVisibility" type="button" title="顯示/隱藏金鑰" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1">
-                    <i id="eyeIcon" data-lucide="eye" class="w-4 h-4"></i>
-                </button>
-            </div>
-
-            <div class="flex items-center justify-between pt-2">
-                <button id="btnClearApiKey" type="button" class="px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 rounded-xl transition-colors">
-                    清除已存金鑰
-                </button>
-                <div class="flex items-center gap-2">
-                    <button id="btnCancelSettings" type="button" class="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
-                        取消
-                    </button>
-                    <button id="btnSaveApiKey" type="button" class="px-4 py-2 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
-                        儲存並套用
-                    </button>
-                </div>
-            </div>
-        </div>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+  <header class="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2">
+      <span class="font-bold text-lg text-slate-900">SyncRead 自動對照翻譯</span>
+      <span id="status-badge" class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">免金鑰 · 逐行自動翻譯</span>
     </div>
 
-    <!-- API Key 設定彈窗 (選填，預設使用環境自動注入) -->
-    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-        <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 space-y-4">
-            <div class="flex items-center justify-between">
-                <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
-                    <i data-lucide="key-round" class="w-4 h-4 text-brand-600"></i>
-                    <span>Gemini API 金鑰設定（選填）</span>
-                </h3>
-                <button id="btnCloseSettings" class="text-slate-400 hover:text-slate-600">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
-            </div>
-            <p class="text-xs text-slate-500 leading-relaxed">
-                在 Canvas 預覽環境中系統會自動注入金鑰，無需填寫即可直接翻譯。若您將此單一 HTML 檔案下載至本機獨立開啟，可在此填入您的 Gemini API Key。
-            </p>
-            <input id="inputApiKey" type="password" placeholder="AIzaSy..." class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500">
-            <div class="flex justify-end gap-2">
-                <button id="btnClearApiKey" class="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg">清除自訂金鑰</button>
-                <button id="btnSaveApiKey" class="px-4 py-1.5 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700 rounded-lg">儲存設定</button>
-            </div>
-        </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <label class="text-xs text-slate-600 flex items-center gap-1">
+        原文語言：
+        <select id="lang-from" class="border border-slate-300 rounded-md px-2 py-1 text-xs bg-white">
+          <option value="en">英文 (en)</option>
+          <option value="vi">越南文 (vi)</option>
+          <option value="ja">日文 (ja)</option>
+          <option value="ko">韓文 (ko)</option>
+        </select>
+      </label>
+
+      <button type="button" id="btn-retranslate-all" class="px-3 py-1.5 text-sm rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">全部重新翻譯</button>
+      <button type="button" id="btn-mode-view" class="px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">對照反白模式</button>
+      <button type="button" id="btn-mode-edit" class="px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-medium">編輯雙語內容</button>
     </div>
+  </header>
 
-    <!-- 全域輕量提示訊息 (Toast) -->
-    <div id="toastNotification" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-200 transform translate-y-2">
-        <div class="bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg flex items-center gap-2">
-            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
-            <span id="toastMessage">已複製到剪貼簿</span>
-        </div>
+  <main class="flex-1 max-w-6xl w-full mx-auto p-4 md:p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+    <!-- 左欄：原文 -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col overflow-hidden min-h-[380px]">
+      <div class="px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 text-sm font-semibold text-slate-700 flex justify-between">
+        <span>原文區</span>
+        <span id="source-hint" class="text-xs font-normal text-slate-500">編輯模式：貼上或輸入原文，每行一句</span>
+      </div>
+      <div id="source-view" class="hidden p-4 space-y-1.5 overflow-y-auto flex-1 select-text"></div>
+      <textarea id="source-editor" class="p-4 flex-1 min-h-[320px] w-full resize-y focus:outline-none focus:bg-blue-50/20 text-sm leading-relaxed" placeholder="在這裡輸入或貼上原文，每行一句..."></textarea>
+    </section>
+
+    <!-- 右欄：譯文 -->
+    <section class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col overflow-hidden min-h-[380px]">
+      <div class="px-4 py-2.5 bg-slate-100/80 border-b border-slate-200 text-sm font-semibold text-slate-700 flex justify-between">
+        <span>譯文區</span>
+        <span id="target-hint" class="text-xs font-normal text-slate-500">切回對照模式時會自動翻譯變更的原文</span>
+      </div>
+      <div id="target-view" class="hidden p-4 space-y-1.5 overflow-y-auto flex-1 select-text"></div>
+      <textarea id="target-editor" class="p-4 flex-1 min-h-[320px] w-full resize-y focus:outline-none focus:bg-blue-50/20 text-sm leading-relaxed" placeholder="可留白，切回對照模式時會依原文自動產生；也可手動微調譯文..."></textarea>
+    </section>
+  </main>
+
+  <!-- 懸浮單詞/句子快查框 -->
+  <div id="lookup-popover" class="bg-white border border-slate-200 rounded-xl shadow-xl p-3.5 text-sm">
+    <div class="flex items-start justify-between gap-2 mb-1">
+      <span id="pop-term" class="font-bold text-blue-700 break-words"></span>
+      <button type="button" id="pop-close" class="text-slate-400 hover:text-slate-600 text-xs px-1">✕</button>
     </div>
+    <div id="pop-source-badge" class="text-[11px] text-slate-400 mb-1"></div>
+    <div id="pop-meaning" class="text-slate-700 leading-relaxed"></div>
+    <div id="pop-line-trans" class="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500"></div>
+  </div>
 
-    <script>
-        // ============================================================================
-        // 1. 狀態管理與預設範例資料 (還原圖片中的越南文歌詞與繁體中文對照)
-        // ============================================================================
-        const DEFAULT_SAMPLE_PAIRS = [
-            { source: "Bàn chân kia lâu nay", target: "那雙腳，走了這麼久" },
-            { source: "Chưa một lần rong chơi tung bay", target: "從未自由漫步" },
-            { source: "Chưa một lần thấy cơn gió mát đến vậy", target: "從未感受過如此清涼的微風" },
-            { source: "Thấy nơi nơi là nhiều thứ mới là một thế giới chưa từng nghĩ tới", target: "目睹瞭如此多的新鮮事物，一個我從未想像過的世界" },
-            { source: "Có lẽ đã lâu rồi ta chẳng nghỉ ngơi", target: "或許我已經很久沒有休息了" },
-            { source: "Bàn chân kia hôm nay", target: "今日那雙腳" },
-            { source: "Ra ngoài rong chơi bay tung bay", target: "走出去自由自在的漫步" },
-            { source: "Đi và phiêu theo những câu hát đêm ngày", target: "日日夜夜跟隨著歌聲前行、漫遊" },
-            { source: "Trái tim như nhẹ nhàng mở ra", target: "心靈彷彿輕柔地敞開" },
-            { source: "Giữa bầu trời bao la", target: "在這片遼闊的天空之下" }
-        ];
+  <script>
+    let sourceLines = [
+      "Morning light touches the quiet window.",
+      "A gentle breeze moves through the leaves.",
+      "Steps slow down along the familiar path.",
+      "Small details begin to feel clear again."
+    ];
 
-        const LANG_NAMES = {
-            'auto': '自動偵測',
-            'vi': '越南文',
-            'zh-TW': '繁體中文',
-            'en': '英文',
-            'ja': '日文',
-            'ko': '韓文',
-            'fr': '法文'
+    let targetLines = [
+      "晨光輕輕落在安靜的窗邊。",
+      "微風穿過樹葉，帶來舒心的涼意。",
+      "沿著熟悉的小徑，腳步漸漸慢了下來。",
+      "原本忽略的細節，重新變得清晰起來。"
+    ];
+
+    // 記錄每行最後一次翻譯時的原文快照，用來判斷該行是否被修改
+    let lastTranslatedSource = [...sourceLines];
+
+    const translationCache = new Map([
+      ["en:zh-TW:morning light touches the quiet window.", "晨光輕輕落在安靜的窗邊。"],
+      ["en:zh-TW:a gentle breeze moves through the leaves.", "微風穿過樹葉，帶來舒心的涼意。"],
+      ["en:zh-TW:steps slow down along the familiar path.", "沿著熟悉的小徑，腳步漸漸慢了下來。"],
+      ["en:zh-TW:small details begin to feel clear again.", "原本忽略的細節，重新變得清晰起來。"]
+    ]);
+
+    const sourceView = document.getElementById("source-view");
+    const targetView = document.getElementById("target-view");
+    const sourceEditor = document.getElementById("source-editor");
+    const targetEditor = document.getElementById("target-editor");
+    const sourceHint = document.getElementById("source-hint");
+    const targetHint = document.getElementById("target-hint");
+    const statusBadge = document.getElementById("status-badge");
+    const btnView = document.getElementById("btn-mode-view");
+    const btnEdit = document.getElementById("btn-mode-edit");
+    const btnRetranslateAll = document.getElementById("btn-retranslate-all");
+    const langFromSelect = document.getElementById("lang-from");
+    const popover = document.getElementById("lookup-popover");
+    const popTerm = document.getElementById("pop-term");
+    const popSourceBadge = document.getElementById("pop-source-badge");
+    const popMeaning = document.getElementById("pop-meaning");
+    const popLineTrans = document.getElementById("pop-line-trans");
+    const popClose = document.getElementById("pop-close");
+
+    let isEditMode = true;
+    let activeWordAbortController = null;
+    let batchJobToken = 0;
+
+    function syncEditorsFromLines() {
+      sourceEditor.value = sourceLines.join("\n");
+      targetEditor.value = targetLines.join("\n");
+    }
+
+    function normalizeLines(rawText) {
+      const lines = rawText.split(/\r?\n/);
+      while (lines.length > 1 && lines[lines.length - 1] === "") {
+        lines.pop();
+      }
+      return lines;
+    }
+
+    function renderLines() {
+      sourceView.innerHTML = "";
+      targetView.innerHTML = "";
+      const len = sourceLines.length;
+
+      for (let i = 0; i < len; i++) {
+        const sDiv = document.createElement("div");
+        sDiv.className = "line-row";
+        sDiv.dataset.index = i;
+        sDiv.textContent = sourceLines[i] ?? "";
+        sourceView.appendChild(sDiv);
+
+        const tDiv = document.createElement("div");
+        tDiv.className = "line-row";
+        tDiv.dataset.index = i;
+        tDiv.textContent = targetLines[i] ?? "";
+        targetView.appendChild(tDiv);
+      }
+    }
+
+    function updateSingleTargetLineUI(index, text) {
+      targetLines[index] = text;
+      const row = targetView.querySelector(`.line-row[data-index="${index}"]`);
+      if (row) {
+        row.textContent = text;
+      }
+    }
+
+    async function fetchFreeTranslation(text, fromLang, toLang = "zh-TW", signal) {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(fromLang)}|${encodeURIComponent(toLang)}`;
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const translated = data?.responseData?.translatedText?.trim();
+      if (!translated) throw new Error("查無翻譯結果");
+      return translated;
+    }
+
+    async function translateTextWithCache(rawText, fromLang, toLang = "zh-TW", signal) {
+      const clean = rawText.trim();
+      if (!clean) return "";
+      const key = `${fromLang}:${toLang}:${clean.toLowerCase()}`;
+      if (translationCache.has(key)) {
+        return translationCache.get(key);
+      }
+      const translated = await fetchFreeTranslation(clean, fromLang, toLang, signal);
+      translationCache.set(key, translated);
+      return translated;
+    }
+
+    // 逐行自動翻譯變更或空白的譯文
+    async function autoTranslateChangedLines(forceAll = false) {
+      const jobId = ++batchJobToken;
+      const fromLang = langFromSelect.value;
+      const toLang = "zh-TW";
+
+      // 對齊陣列長度
+      targetLines = sourceLines.map((line, idx) => targetLines[idx] ?? "");
+
+      const indicesToTranslate = [];
+      for (let i = 0; i < sourceLines.length; i++) {
+        const src = sourceLines[i].trim();
+        const prevSrc = (lastTranslatedSource[i] ?? "").trim();
+        const curTgt = (targetLines[i] ?? "").trim();
+
+        if (!src) {
+          updateSingleTargetLineUI(i, "");
+          lastTranslatedSource[i] = "";
+          continue;
+        }
+
+        if (forceAll || src !== prevSrc || !curTgt) {
+          indicesToTranslate.push(i);
+          updateSingleTargetLineUI(i, "翻譯中...");
+        }
+      }
+
+      renderLines();
+
+      if (indicesToTranslate.length === 0) {
+        statusBadge.textContent = "免金鑰 · 譯文已同步";
+        return;
+      }
+
+      statusBadge.textContent = `自動翻譯中（0/${indicesToTranslate.length}）...`;
+      let completed = 0;
+
+      for (const idx of indicesToTranslate) {
+        if (jobId !== batchJobToken) return;
+        const srcText = sourceLines[idx];
+        try {
+          const translated = await translateTextWithCache(srcText, fromLang, toLang);
+          if (jobId !== batchJobToken) return;
+          updateSingleTargetLineUI(idx, translated);
+          lastTranslatedSource[idx] = srcText;
+        } catch (err) {
+          if (jobId !== batchJobToken) return;
+          updateSingleTargetLineUI(idx, "（自動翻譯暫時失敗，可切回編輯模式手動輸入）");
+        } finally {
+          completed += 1;
+          if (jobId === batchJobToken) {
+            statusBadge.textContent = `自動翻譯中（${completed}/${indicesToTranslate.length}）...`;
+          }
+        }
+      }
+
+      if (jobId === batchJobToken) {
+        statusBadge.textContent = "免金鑰 · 逐行翻譯完成";
+      }
+    }
+
+    async function setMode(editMode) {
+      isEditMode = editMode;
+      hidePopover();
+      clearSyncedHighlights();
+
+      if (isEditMode) {
+        syncEditorsFromLines();
+        btnEdit.className = "px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-medium";
+        btnView.className = "px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200";
+        sourceView.classList.add("hidden");
+        targetView.classList.add("hidden");
+        sourceEditor.classList.remove("hidden");
+        targetEditor.classList.remove("hidden");
+        sourceHint.textContent = "編輯模式：每行一句原文";
+        targetHint.textContent = "編輯模式：可留白自動翻，或手動修改";
+        sourceEditor.focus();
+      } else {
+        sourceLines = normalizeLines(sourceEditor.value);
+        targetLines = normalizeLines(targetEditor.value);
+
+        btnView.className = "px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-medium";
+        btnEdit.className = "px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200";
+        sourceEditor.classList.add("hidden");
+        targetEditor.classList.add("hidden");
+        sourceView.classList.remove("hidden");
+        targetView.classList.remove("hidden");
+        sourceHint.textContent = "反白單詞或句子可同步右側與查詞";
+        targetHint.textContent = "支援雙向同步高亮";
+
+        await autoTranslateChangedLines(false);
+      }
+    }
+
+    function clearSyncedHighlights() {
+      document.querySelectorAll(".line-row.synced-active").forEach(el => {
+        el.classList.remove("synced-active");
+      });
+    }
+
+    function syncHighlightByIndices(indices, targetSide, scrollIntoView = true) {
+      clearSyncedHighlights();
+      if (!indices.length) return;
+
+      const container = targetSide === "target" ? targetView : sourceView;
+      let firstMatched = null;
+
+      indices.forEach(idx => {
+        const match = container.querySelector(`.line-row[data-index="${idx}"]`);
+        if (match) {
+          match.classList.add("synced-active");
+          if (!firstMatched) firstMatched = match;
+        }
+      });
+
+      if (scrollIntoView && firstMatched) {
+        firstMatched.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+
+    function getSelectedLineIndices(range, side) {
+      const container = side === "source" ? sourceView : targetView;
+      const rows = Array.from(container.querySelectorAll(".line-row"));
+      const matched = [];
+      rows.forEach((row, idx) => {
+        if (range.intersectsNode(row)) matched.push(idx);
+      });
+      return matched;
+    }
+
+    async function resolveWordMeaning(rawText) {
+      const clean = rawText.trim();
+      const fromLang = langFromSelect.value;
+      const toLang = "zh-TW";
+      const cacheKey = `${fromLang}:${toLang}:${clean.toLowerCase()}`;
+
+      if (translationCache.has(cacheKey)) {
+        return { text: translationCache.get(cacheKey), badge: "⚡ 快取秒出（0ms）" };
+      }
+
+      if (activeWordAbortController) {
+        activeWordAbortController.abort();
+      }
+      activeWordAbortController = new AbortController();
+
+      try {
+        const translated = await translateTextWithCache(clean, fromLang, toLang, activeWordAbortController.signal);
+        return { text: translated, badge: "🌐 自動線上翻譯（已加入快取）" };
+      } catch (err) {
+        if (err.name === "AbortError") return null;
+        return {
+          text: "目前無法自動取得翻譯（可能是網路限制或請求過於頻繁），請稍後再試。",
+          badge: "⚠️ 查詢失敗"
         };
-
-        const SPEECH_LANG_CODES = {
-            'vi': 'vi-VN',
-            'zh-TW': 'zh-TW',
-            'en': 'en-US',
-            'ja': 'ja-JP',
-            'ko': 'ko-KR',
-            'fr': 'fr-FR',
-            'auto': 'vi-VN'
-        };
-        // API 金鑰管理：相容 Canvas 預覽環境與下載後的本機檔案 (localStorage: gemini_api_key)
-        const apiKey = "";
-        const STORAGE_KEY_NAME = 'gemini_api_key';
-        const PRIMARY_MODEL = "gemini-2.5-flash";
-        const FALLBACK_MODEL = "gemini-3-flash-preview";
-
-        // 偵測是否處於需要自行提供金鑰的本機/獨立網域環境
-        function isStandaloneEnvironment() {
-            const proto = window.location.protocol;
-            const host = window.location.hostname;
-            if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '') {
-                return true;
-            }
-            return !(apiKey && apiKey.trim() !== "") && !window.GEMINI_API_KEY;
-        }
-
-        function getEffectiveApiKey() {
-            const savedKey = localStorage.getItem(STORAGE_KEY_NAME) || localStorage.getItem('synctranslate_api_key');
-            if (savedKey && savedKey.trim() !== "") return savedKey.trim();
-            if (apiKey && apiKey.trim() !== "") return apiKey.trim();
-            if (window.GEMINI_API_KEY) return window.GEMINI_API_KEY;
-            return "";
-        }
-
-        function updateApiKeyStatusUI() {
-            const key = getEffectiveApiKey();
-            const standalone = isStandaloneEnvironment();
-
-            if (key) {
-                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
-                el.apiKeyBtnLabel.textContent = 'API Key 已設定';
-                el.apiKeyBanner.classList.add('hidden');
-            } else if (standalone) {
-                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-ping';
-                el.apiKeyBtnLabel.textContent = '請設定 API Key';
-                el.apiKeyBanner.classList.remove('hidden');
-            } else {
-                // Canvas 預覽環境自動代理模式
-                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
-                el.apiKeyBtnLabel.textContent = 'API Key 設定';
-                el.apiKeyBanner.classList.add('hidden');
-            }
-        }
-
-        function openSettingsModal(showWarning = false) {
-            el.inputApiKey.value = localStorage.getItem(STORAGE_KEY_NAME) || '';
-            el.inputApiKey.type = 'password';
-            if (showWarning) {
-                el.modalAlertMessage.classList.remove('hidden');
-            } else {
-                el.modalAlertMessage.classList.add('hidden');
-            }
-            el.settingsModal.classList.remove('hidden');
-            setTimeout(() => el.inputApiKey.focus(), 50);
-        }
-
-        // 防抖與串流請求中斷控制
-        let selectionDebounceTimer = null;
-        let currentAbortController = null;
-
-        // ============================================================================
-        // 2. DOM 元素快取
-        // ============================================================================
-        const el = {
-            sourceReadContainer: document.getElementById('sourceReadContainer'),
-            sourceEditContainer: document.getElementById('sourceEditContainer'),
-            sourceTextarea: document.getElementById('sourceTextarea'),
-            targetReadContainer: document.getElementById('targetReadContainer'),
-            btnModeRead: document.getElementById('btnModeRead'),
-            btnModeEdit: document.getElementById('btnModeEdit'),
-            btnTranslateNow: document.getElementById('btnTranslateNow'),
-            btnClear: document.getElementById('btnClear'),
-            btnLoadSample: document.getElementById('btnLoadSample'),
-            btnSwapLang: document.getElementById('btnSwapLang'),
-            btnSpeakSource: document.getElementById('btnSpeakSource'),
-            btnCopySource: document.getElementById('btnCopySource'),
-            btnSpeakTarget: document.getElementById('btnSpeakTarget'),
-            btnCopyTarget: document.getElementById('btnCopyTarget'),
-            btnClearHighlight: document.getElementById('btnClearHighlight'),
-            charCount: document.getElementById('charCount'),
-            cacheCountBadge: document.getElementById('cacheCountBadge'),
-            syncStatusBadge: document.getElementById('syncStatusBadge'),
-            translatingSpinner: document.getElementById('translatingSpinner'),
-            // Popover 氣泡框
-            popover: document.getElementById('selectionPopover'),
-            btnClosePopover: document.getElementById('btnClosePopover'),
-            popoverSourceTag: document.getElementById('popoverSourceTag'),
-            popoverLatencyText: document.getElementById('popoverLatencyText'),
-            popoverSelectedText: document.getElementById('popoverSelectedText'),
-            btnPopoverSpeak: document.getElementById('btnPopoverSpeak'),
-            btnPopoverCopy: document.getElementById('btnPopoverCopy'),
-            popoverPosBadge: document.getElementById('popoverPosBadge'),
-            popoverTranslationText: document.getElementById('popoverTranslationText'),
-            // Settings Modal
-            settingsModal: document.getElementById('settingsModal'),
-            btnOpenSettings: document.getElementById('btnOpenSettings'),
-            btnBannerSetupKey: document.getElementById('btnBannerSetupKey'),
-            btnCloseSettings: document.getElementById('btnCloseSettings'),
-            btnCancelSettings: document.getElementById('btnCancelSettings'),
-            inputApiKey: document.getElementById('inputApiKey'),
-            btnToggleKeyVisibility: document.getElementById('btnToggleKeyVisibility'),
-            btnSaveApiKey: document.getElementById('btnSaveApiKey'),
-            btnClearApiKey: document.getElementById('btnClearApiKey'),
-            apiKeyStatusDot: document.getElementById('apiKeyStatusDot'),
-            apiKeyBtnLabel: document.getElementById('apiKeyBtnLabel'),
-            apiKeyBanner: document.getElementById('apiKeyBanner'),
-            modalAlertMessage: document.getElementById('modalAlertMessage'),
-            // Toast
-            toast: document.getElementById('toastNotification'),
-            toastMsg: document.getElementById('toastMessage')
-        };
-
-        function updateCacheBadge() {
-            el.cacheCountBadge.textContent = `快取: ${wordCacheMap.size} 詞`;
-        }
-
-        // ============================================================================
-        // 3. 渲染雙欄逐行對照視圖
-        // ============================================================================
-        function renderPairs() {
-            el.sourceReadContainer.innerHTML = '';
-            el.targetReadContainer.innerHTML = '';
-
-            if (!appState.pairs || appState.pairs.length === 0) {
-                el.sourceReadContainer.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-slate-400 py-16">
-                    <i data-lucide="file-text" class="w-10 h-10 mb-2 opacity-40"></i>
-                    <p class="text-sm">尚無內容，請切換至「編輯原文模式」輸入文字或載入預設範例</p>
-                </div>`;
-                el.targetReadContainer.innerHTML = `<div class="h-full flex flex-col items-center justify-center text-slate-400 py-16">
-                    <p class="text-sm">譯文將顯示於此處</p>
-                </div>`;
-                lucide.createIcons();
-                return;
-            }
-
-            appState.pairs.forEach((pair, index) => {
-                const isHighlighted = appState.highlightedIndices.has(index);
-
-                // 建立左側原文行元素
-                const srcLine = document.createElement('div');
-                srcLine.dataset.lineIndex = index;
-                srcLine.dataset.side = 'source';
-                srcLine.className = `line-item px-3 py-2 rounded-xl border-l-[3px] border-transparent transition-all duration-150 ${isHighlighted ? 'sync-highlight' : 'hover:bg-slate-50'}`;
-                srcLine.textContent = pair.source;
-
-                // 建立右側譯文行元素
-                const tgtLine = document.createElement('div');
-                tgtLine.dataset.lineIndex = index;
-                tgtLine.dataset.side = 'target';
-                tgtLine.className = `line-item px-3 py-2 rounded-xl border-l-[3px] border-transparent transition-all duration-150 ${isHighlighted ? 'sync-highlight' : 'hover:bg-slate-200/50'}`;
-                tgtLine.textContent = pair.target;
-
-                // 滑鼠懸停輕微聯動提示
-                srcLine.addEventListener('mouseenter', () => {
-                    if (!appState.highlightedIndices.has(index)) {
-                        tgtLine.classList.add('bg-slate-200/60');
-                    }
-                });
-                srcLine.addEventListener('mouseleave', () => {
-                    tgtLine.classList.remove('bg-slate-200/60');
-                });
-
-                tgtLine.addEventListener('mouseenter', () => {
-                    if (!appState.highlightedIndices.has(index)) {
-                        srcLine.classList.add('bg-slate-100');
-                    }
-                });
-                tgtLine.addEventListener('mouseleave', () => {
-                    srcLine.classList.remove('bg-slate-100');
-                });
-
-                // 點擊右側譯文行亦可快速同步標記左側原文
-                tgtLine.addEventListener('click', () => {
-                    const sel = window.getSelection();
-                    if (sel && sel.toString().trim().length > 0) return;
-                    applySyncHighlight([index], 'source');
-                });
-
-                el.sourceReadContainer.appendChild(srcLine);
-                el.targetReadContainer.appendChild(tgtLine);
-            });
-
-            updateHighlightUIState();
-        }
-
-        // ============================================================================
-        // 4. 雙向同步反白高亮與平滑捲動
-        // ============================================================================
-        function applySyncHighlight(indices, scrollTargetSide = 'target') {
-            appState.highlightedIndices = new Set(indices);
-            updateHighlightUIState();
-
-            if (indices.length > 0) {
-                const firstIdx = Math.min(...indices);
-                const container = scrollTargetSide === 'target' ? el.targetReadContainer : el.sourceReadContainer;
-                const targetEl = container.querySelector(`[data-line-index="${firstIdx}"]`);
-                if (targetEl) {
-                    targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                }
-            }
-        }
-
-        function updateHighlightUIState() {
-            const hasHighlight = appState.highlightedIndices.size > 0;
-            
-            document.querySelectorAll('.line-item').forEach(node => {
-                const idx = parseInt(node.dataset.lineIndex, 10);
-                if (appState.highlightedIndices.has(idx)) {
-                    node.classList.add('sync-highlight');
-                } else {
-                    node.classList.remove('sync-highlight');
-                }
-            });
-
-            if (hasHighlight) {
-                el.syncStatusBadge.classList.remove('hidden');
-                el.btnClearHighlight.classList.remove('hidden');
-            } else {
-                el.syncStatusBadge.classList.add('hidden');
-                el.btnClearHighlight.classList.add('hidden');
-            }
-        }
-
-        // ============================================================================
-        // 5. 監聽文字反白選取事件 (Selection API + 120ms 防抖)
-        // ============================================================================
-        function handleTextSelection(e) {
-            if (el.popover.contains(e.target)) return;
-
-            const selection = window.getSelection();
-            if (!selection || selection.rangeCount === 0) return;
-
-            const selectedText = selection.toString().trim();
-            if (!selectedText) return;
-
-            const range = selection.getRangeAt(0);
-            const commonAncestor = range.commonAncestorContainer;
-            const ancestorEl = commonAncestor.nodeType === 3 ? commonAncestor.parentElement : commonAncestor;
-
-            const isInsideSource = el.sourceReadContainer.contains(ancestorEl);
-            const isInsideTarget = el.targetReadContainer.contains(ancestorEl);
-
-            if (!isInsideSource && !isInsideTarget) return;
-
-            const activeContainer = isInsideSource ? el.sourceReadContainer : el.targetReadContainer;
-            const lineNodes = activeContainer.querySelectorAll('.line-item');
-            const matchedIndices = [];
-
-            lineNodes.forEach(node => {
-                if (selection.containsNode(node, true)) {
-                    matchedIndices.push(parseInt(node.dataset.lineIndex, 10));
-                }
-            });
-
-            if (matchedIndices.length > 0) {
-                // 立即同步高亮另一側段落 (0ms)
-                applySyncHighlight(matchedIndices, isInsideSource ? 'target' : 'source');
-
-                // 若在左側原文選取文字，啟動三層級極速查詢管線
-                if (isInsideSource) {
-                    const rect = range.getBoundingClientRect();
-                    clearTimeout(selectionDebounceTimer);
-
-                    // L1 與 L2 若命中，完全不需防抖直接 0ms 秒跳；若需走 L3 串流則做 140ms 防抖避免拖曳過程中重複發送
-                    const normalizedKey = `${appState.sourceLang}:${appState.targetLang}:${selectedText.toLowerCase()}`;
-                    const exactLineMatch = findExactLineMatch(selectedText);
-
-                    if (wordCacheMap.has(normalizedKey) || exactLineMatch) {
-                        triggerUltraFastLookup(selectedText, rect);
-                    } else {
-                        selectionDebounceTimer = setTimeout(() => {
-                            triggerUltraFastLookup(selectedText, rect);
-                        }, 140);
-                    }
-                }
-            }
-        }
-
-        // ============================================================================
-        // 6. 三層級極速查詢管線 (L1 快取 -> L2 段落直出 -> L3 Gemini SSE 串流)
-        // ============================================================================
-        function findExactLineMatch(selectedText) {
-            const cleanSel = selectedText.replace(/\s+/g, ' ').trim().toLowerCase();
-            // 單行比對
-            for (const pair of appState.pairs) {
-                if (pair.source.replace(/\s+/g, ' ').trim().toLowerCase() === cleanSel) {
-                    return pair.target;
-                }
-            }
-            // 多行連續選取比對
-            const selectedLines = selectedText.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-            if (selectedLines.length > 1) {
-                const matchedTargets = [];
-                for (const sLine of selectedLines) {
-                    const found = appState.pairs.find(p => p.source.trim().toLowerCase() === sLine.toLowerCase());
-                    if (found) {
-                        matchedTargets.push(found.target);
-                    } else {
-                        return null;
-                    }
-                }
-                if (matchedTargets.length === selectedLines.length) {
-                    return matchedTargets.join(' / ');
-                }
-            }
-            return null;
-        }
-
-        function parsePosAndTranslation(rawText) {
-            // 解析格式：「[詞性] 核心譯文」
-            const cleaned = rawText.replace(/\n+/g, ' ').trim();
-            const match = cleaned.match(/^[\[【(（]([^\]】)）]+)[\]】)）]\s*(.*)$/);
-            if (match) {
-                return {
-                    pos: match[1].trim(),
-                    translation: match[2].trim()
-                };
-            }
-            return {
-                pos: '',
-                translation: cleaned
-            };
-        }
-
-        function renderPopoverContent({ pos, translation, badgeText, badgeClass, latencyText, isStreaming }) {
-            el.popoverSourceTag.textContent = badgeText;
-            el.popoverSourceTag.className = `text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${badgeClass}`;
-            el.popoverLatencyText.textContent = latencyText || '';
-
-            if (pos) {
-                el.popoverPosBadge.textContent = pos;
-                el.popoverPosBadge.classList.remove('hidden');
-            } else {
-                el.popoverPosBadge.classList.add('hidden');
-            }
-
-            el.popoverTranslationText.textContent = translation;
-            if (isStreaming) {
-                el.popoverTranslationText.classList.add('streaming-cursor');
-            } else {
-                el.popoverTranslationText.classList.remove('streaming-cursor');
-            }
-
-            appState.currentTranslationResult = translation;
-        }
-
-        async function triggerUltraFastLookup(selectedText, rect) {
-            const startTime = performance.now();
-            appState.currentSelectedText = selectedText;
-            el.popoverSelectedText.textContent = selectedText;
-            el.popover.classList.remove('hidden');
-            positionPopover(rect);
-
-            const normalizedKey = `${appState.sourceLang}:${appState.targetLang}:${selectedText.toLowerCase()}`;
-
-            // ------------------------------------------------------------------------
-            // Tier 1: L1 本地記憶體快取 (Map) -> 0ms 秒跳
-            // ------------------------------------------------------------------------
-            if (wordCacheMap.has(normalizedKey)) {
-                if (currentAbortController) currentAbortController.abort();
-                const cached = wordCacheMap.get(normalizedKey);
-                const elapsed = Math.max(0.1, (performance.now() - startTime)).toFixed(1);
-                renderPopoverContent({
-                    pos: cached.pos,
-                    translation: cached.translation,
-                    badgeText: '⚡ 快取秒跳',
-                    badgeClass: 'bg-emerald-500 text-white',
-                    latencyText: `${elapsed}ms`,
-                    isStreaming: false
-                });
-                positionPopover(rect);
-                return;
-            }
-
-            // ------------------------------------------------------------------------
-            // Tier 2: L2 整行對照表直出 -> 0ms 零網路請求秒出
-            // ------------------------------------------------------------------------
-            const exactTarget = findExactLineMatch(selectedText);
-            if (exactTarget) {
-                if (currentAbortController) currentAbortController.abort();
-                const elapsed = Math.max(0.1, (performance.now() - startTime)).toFixed(1);
-                const resultObj = { pos: '整句對照', translation: exactTarget };
-                wordCacheMap.set(normalizedKey, resultObj);
-                updateCacheBadge();
-
-                renderPopoverContent({
-                    pos: resultObj.pos,
-                    translation: resultObj.translation,
-                    badgeText: '⚡ 段落直出',
-                    badgeClass: 'bg-sky-500 text-white',
-                    latencyText: `${elapsed}ms`,
-                    isStreaming: false
-                });
-                positionPopover(rect);
-                return;
-            }
-
-            // ------------------------------------------------------------------------
-            // Tier 3: L3 Gemini Streaming SSE 串流極速輸出
-            // ------------------------------------------------------------------------
-            const keyParam = getEffectiveApiKey();
-            if (!keyParam && isStandaloneEnvironment()) {
-                renderPopoverContent({
-                    pos: '需設定金鑰',
-                    translation: '請先設定 Gemini API Key 才能查詢新單詞',
-                    badgeText: '未設定 Key',
-                    badgeClass: 'bg-amber-500 text-white',
-                    latencyText: '',
-                    isStreaming: false
-                });
-                positionPopover(rect);
-                openSettingsModal(true);
-                return;
-            }
-
-            if (currentAbortController) {
-                currentAbortController.abort();
-            }
-            currentAbortController = new AbortController();
-            const signal = currentAbortController.signal;
-
-            renderPopoverContent({
-                pos: '',
-                translation: '連線串流中...',
-                badgeText: '⚡ 串流解析',
-                badgeClass: 'bg-brand-600 text-white',
-                latencyText: '',
-                isStreaming: true
-            });
-
-            const srcLangName = LANG_NAMES[appState.sourceLang] || '原文';
-            const tgtLangName = LANG_NAMES[appState.targetLang] || '繁體中文';
-
-            const prompt = `你是極速詞典。將以下${srcLangName}詞彙或片語翻譯成${tgtLangName}。嚴格只輸出一行：「[詞性] 核心譯文」，絕不輸出例句、拼音或任何多餘解釋。詞彙：「${selectedText}」`;
-
-            const payload = {
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: {
-                    thinkingConfig: { thinkingBudget: 0 },
-                    maxOutputTokens: 40,
-                    temperature: 0.1
-                }
-            };
-
-            const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${PRIMARY_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyParam)}`;
-
-            try {
-                let response = await fetch(streamUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload),
-                    signal
-                });
-
-                // 若主模型回傳 404，自動降級嘗試備援模型
-                if (response.status === 404) {
-                    const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${FALLBACK_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyParam)}`;
-                    response = await fetch(fallbackUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload),
-                        signal
-                    });
-                }
-
-                if (!response.ok) {
-                    throw new Error(`HTTP_${response.status}`);
-                }
-
-                const reader = response.body.getReader();
-                const decoder = new TextDecoder('utf-8');
-                let accumulatedText = '';
-                let firstTokenLatency = null;
-                let buffer = '';
-
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-
-                    buffer += decoder.decode(value, { stream: true });
-                    const lines = buffer.split('\n');
-                    buffer = lines.pop() || '';
-
-                    for (const line of lines) {
-                        const trimmed = line.trim();
-                        if (!trimmed.startsWith('data:')) continue;
-                        const jsonStr = trimmed.slice(5).trim();
-                        if (!jsonStr || jsonStr === '[DONE]') continue;
-
-                        try {
-                            const chunkObj = JSON.parse(jsonStr);
-                            const chunkText = chunkObj?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                            if (chunkText) {
-                                if (firstTokenLatency === null) {
-                                    firstTokenLatency = Math.round(performance.now() - startTime);
-                                }
-                                accumulatedText += chunkText;
-                                const parsed = parsePosAndTranslation(accumulatedText);
-
-                                renderPopoverContent({
-                                    pos: parsed.pos,
-                                    translation: parsed.translation || '...',
-                                    badgeText: '⚡ 串流解析',
-                                    badgeClass: 'bg-brand-600 text-white',
-                                    latencyText: `首字 ${firstTokenLatency}ms`,
-                                    isStreaming: true
-                                });
-                                positionPopover(rect);
-                            }
-                        } catch (parseErr) {
-                            // 忽略不完整的 SSE JSON 片段
-                        }
-                    }
-                }
-
-                // 串流結束，整理最終結果並存入 L1 Map 快取
-                const finalParsed = parsePosAndTranslation(accumulatedText);
-                const totalLatency = Math.round(performance.now() - startTime);
-
-                if (finalParsed.translation) {
-                    wordCacheMap.set(normalizedKey, finalParsed);
-                    updateCacheBadge();
-                }
-
-                renderPopoverContent({
-                    pos: finalParsed.pos || '詞義',
-                    translation: finalParsed.translation || '（無結果）',
-                    badgeText: '⚡ 串流完成',
-                    badgeClass: 'bg-brand-600 text-white',
-                    latencyText: `首字 ${firstTokenLatency || totalLatency}ms`,
-                    isStreaming: false
-                });
-                positionPopover(rect);
-
-            } catch (err) {
-                if (err.name === 'AbortError') {
-                    // 使用者快速切換選取，正常中止舊請求
-                    return;
-                }
-                let errorDetail = '連線異常，請檢查網路狀態或 API Key 設定';
-                if (err.message === 'HTTP_400' || err.message === 'HTTP_403') {
-                    errorDetail = 'API Key 無效或未啟用權限 (403)，請點擊右上角重新設定';
-                } else if (err.message === 'HTTP_429') {
-                    errorDetail = '請求過於頻繁或額度已滿 (429)，請稍候再試';
-                }
-                renderPopoverContent({
-                    pos: '錯誤',
-                    translation: errorDetail,
-                    badgeText: '翻譯失敗',
-                    badgeClass: 'bg-rose-500 text-white',
-                    latencyText: '',
-                    isStreaming: false
-                });
-                positionPopover(rect);
-            }
-        }
-
-        function positionPopover(rect) {
-            const popWidth = el.popover.offsetWidth || 310;
-            const popHeight = el.popover.offsetHeight || 110;
-            const margin = 12;
-
-            let left = rect.left + (rect.width / 2) - (popWidth / 2);
-            let top = rect.bottom + 8;
-
-            if (left < margin) left = margin;
-            if (left + popWidth > window.innerWidth - margin) {
-                left = window.innerWidth - popWidth - margin;
-            }
-
-            if (top + popHeight > window.innerHeight - margin) {
-                top = rect.top - popHeight - 8;
-                if (top < margin) top = margin;
-            }
-
-            el.popover.style.left = `${left}px`;
-            el.popover.style.top = `${top}px`;
-        }
-
-        function hidePopover() {
-            el.popover.classList.add('hidden');
-            appState.currentSelectedText = '';
-            if (currentAbortController) {
-                currentAbortController.abort();
-            }
-        }
-
-        // ============================================================================
-        // 7. 全文逐行結構化翻譯引擎 (Gemini API + responseSchema + thinkingBudget: 0)
-        // ============================================================================
-        async function translateFullText(rawText) {
-            const lines = rawText
-                .split(/\r?\n/)
-                .map(line => line.trim())
-                .filter(line => line.length > 0);
-
-            if (lines.length === 0) {
-                appState.pairs = [];
-                switchMode('read');
-                renderPairs();
-                return;
-            }
-
-            const keyParam = getEffectiveApiKey();
-            if (!keyParam && isStandaloneEnvironment()) {
-                openSettingsModal(true);
-                return;
-            }
-
-            switchMode('read');
-            el.translatingSpinner.classList.remove('hidden');
-
-            el.sourceReadContainer.innerHTML = '';
-            el.targetReadContainer.innerHTML = '';
-            lines.forEach((line) => {
-                const srcDiv = document.createElement('div');
-                srcDiv.className = 'px-3 py-2 rounded-xl text-slate-800';
-                srcDiv.textContent = line;
-                el.sourceReadContainer.appendChild(srcDiv);
-
-                const skelDiv = document.createElement('div');
-                skelDiv.className = 'px-3 py-3 rounded-xl';
-                skelDiv.innerHTML = `<div class="h-5 w-4/5 rounded skeleton"></div>`;
-                el.targetReadContainer.appendChild(skelDiv);
-            });
-
-            const srcLangInstruction = appState.sourceLang === 'auto'
-                ? '自動偵測來源語言'
-                : `來源語言為${LANG_NAMES[appState.sourceLang]}`;
-            const tgtLangName = LANG_NAMES[appState.targetLang] || '繁體中文';
-
-            const prompt = `請將以下共 ${lines.length} 行文字逐行翻譯成${tgtLangName}（${srcLangInstruction}）。
-嚴格保持與輸入完全相同的行數與順序，每一筆回傳物件包含 source（原文）與 target（自然流暢的譯文）。
-
-輸入陣列：
-${JSON.stringify(lines)}`;
-
-            const payload = {
-                contents: [{ parts: [{ text: prompt }] }],
-                generationConfig: {
-                    thinkingConfig: { thinkingBudget: 0 },
-                    responseMimeType: "application/json",
-                    responseSchema: {
-                        type: "ARRAY",
-                        items: {
-                            type: "OBJECT",
-                            properties: {
-                                source: { type: "STRING" },
-                                target: { type: "STRING" }
-                            },
-                            required: ["source", "target"]
-                        }
-                    }
-                }
-            };
-
-            const primaryUrl = `https://generativelanguage.googleapis.com/v1beta/models/${PRIMARY_MODEL}:generateContent?key=${encodeURIComponent(keyParam)}`;
-            const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${FALLBACK_MODEL}:generateContent?key=${encodeURIComponent(keyParam)}`;
-
-            try {
-                let response = await fetch(primaryUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-
-                if (response.status === 404) {
-                    response = await fetch(fallbackUrl, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
-                }
-
-                if (!response || !response.ok) {
-                    throw new Error(`HTTP_${response ? response.status : 'NETWORK'}`);
-                }
-
-                const data = await response.json();
-                const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-                const parsedArray = JSON.parse(rawJson);
-
-                appState.pairs = lines.map((src, idx) => ({
-                    source: src,
-                    target: parsedArray[idx]?.target || '（翻譯處理中）'
-                }));
-                appState.highlightedIndices.clear();
-
-                renderPairs();
-                showToast('AI 逐行對照翻譯完成');
-            } catch (error) {
-                let msg = '翻譯發生錯誤，請確認 API Key 或網路連線';
-                if (error.message === 'HTTP_400' || error.message === 'HTTP_403') {
-                    msg = 'API Key 無效或無權限 (403)，請檢查金鑰設定';
-                    openSettingsModal(true);
-                } else if (error.message === 'HTTP_429') {
-                    msg = 'API 請求超過頻率限制 (429)，請稍候幾秒再試';
-                }
-                showToast(msg);
-                appState.pairs = lines.map(src => ({ source: src, target: `（${msg}）` }));
-                renderPairs();
-            } finally {
-                el.translatingSpinner.classList.add('hidden');
-            }
-        }
-
-        // ============================================================================
-        // 8. 模式切換與輔助工具 (語音朗讀 TTS、剪貼簿複製、語言切換)
-        // ============================================================================
-        function switchMode(newMode) {
-            appState.mode = newMode;
-            hidePopover();
-
-            if (newMode === 'read') {
-                el.sourceReadContainer.classList.remove('hidden');
-                el.sourceEditContainer.classList.add('hidden');
-                
-                el.btnModeRead.className = 'px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-brand-600 shadow-sm transition-all flex items-center gap-1.5';
-                el.btnModeEdit.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5';
-            } else {
-                el.sourceReadContainer.classList.add('hidden');
-                el.sourceEditContainer.classList.remove('hidden');
-                
-                el.btnModeEdit.className = 'px-2.5 py-1 text-xs font-semibold rounded-md bg-white text-brand-600 shadow-sm transition-all flex items-center gap-1.5';
-                el.btnModeRead.className = 'px-2.5 py-1 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 transition-all flex items-center gap-1.5';
-
-                el.sourceTextarea.value = appState.pairs.map(p => p.source).join('\n');
-                el.charCount.textContent = `${el.sourceTextarea.value.length} 字元`;
-                el.sourceTextarea.focus();
-            }
-        }
-
-        function speakText(text, langCode) {
-            if (!text || !('speechSynthesis' in window)) {
-                showToast('您的瀏覽器不支援語音朗讀功能');
-                return;
-            }
-            window.speechSynthesis.cancel();
-            const utterance = new SpeechSynthesisUtterance(text);
-            utterance.lang = SPEECH_LANG_CODES[langCode] || 'vi-VN';
-            utterance.rate = 0.95;
-            window.speechSynthesis.speak(utterance);
-        }
-
-        function copyToClipboard(text, successMsg = '已複製到剪貼簿') {
-            if (!text) return;
-            const tempInput = document.createElement('textarea');
-            tempInput.value = text;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            try {
-                document.execCommand('copy');
-                showToast(successMsg);
-            } catch (err) {
-                showToast('複製失敗');
-            }
-            document.body.removeChild(tempInput);
-        }
-
-        let toastTimer = null;
-        function showToast(msg) {
-            el.toastMsg.textContent = msg;
-            el.toast.classList.remove('opacity-0', 'translate-y-2');
-            el.toast.classList.add('opacity-100', 'translate-y-0');
-
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => {
-                el.toast.classList.remove('opacity-100', 'translate-y-0');
-                el.toast.classList.add('opacity-0', 'translate-y-2');
-            }, 2200);
-        }
-
-        function updateLanguageTabsUI() {
-            document.querySelectorAll('.lang-tab-src').forEach(btn => {
-                if (btn.dataset.lang === appState.sourceLang) {
-                    btn.className = 'lang-tab-src px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap';
-                } else {
-                    btn.className = 'lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap';
-                }
-            });
-
-            document.querySelectorAll('.lang-tab-tgt').forEach(btn => {
-                if (btn.dataset.lang === appState.targetLang) {
-                    btn.className = 'lang-tab-tgt px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap';
-                } else {
-                    btn.className = 'lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap';
-                }
-            });
-        }
-
-        // ============================================================================
-        // 9. 事件綁定與初始化
-        // ============================================================================
-        function initEventListeners() {
-            document.addEventListener('mouseup', handleTextSelection);
-            document.addEventListener('touchend', (e) => {
-                setTimeout(() => handleTextSelection(e), 40);
-            });
-
-            document.addEventListener('mousedown', (e) => {
-                if (!el.popover.classList.contains('hidden') && !el.popover.contains(e.target)) {
-                    const sel = window.getSelection();
-                    if (!sel || sel.toString().trim().length === 0) {
-                        hidePopover();
-                    }
-                }
-            });
-
-            el.btnClosePopover.addEventListener('click', hidePopover);
-
-            el.btnPopoverSpeak.addEventListener('click', () => {
-                speakText(appState.currentSelectedText, appState.sourceLang);
-            });
-            el.btnPopoverCopy.addEventListener('click', () => {
-                const copyStr = appState.currentTranslationResult
-                    ? `${appState.currentSelectedText} → ${appState.currentTranslationResult}`
-                    : appState.currentSelectedText;
-                copyToClipboard(copyStr, '已複製詞彙與核心譯文');
-            });
-
-            // 模式切換
-            el.btnModeRead.addEventListener('click', () => {
-                if (appState.mode === 'edit') {
-                    const newText = el.sourceTextarea.value.trim();
-                    const oldText = appState.pairs.map(p => p.source).join('\n').trim();
-                    if (newText !== oldText) {
-                        translateFullText(newText);
-                    } else {
-                        switchMode('read');
-                    }
-                }
-            });
-            el.btnModeEdit.addEventListener('click', () => switchMode('edit'));
-
-            el.btnTranslateNow.addEventListener('click', () => {
-                translateFullText(el.sourceTextarea.value);
-            });
-
-            el.sourceTextarea.addEventListener('input', () => {
-                el.charCount.textContent = `${el.sourceTextarea.value.length} 字元`;
-            });
-
-            el.btnClear.addEventListener('click', () => {
-                appState.pairs = [];
-                appState.highlightedIndices.clear();
-                el.sourceTextarea.value = '';
-                el.charCount.textContent = '0 字元';
-                hidePopover();
-                switchMode('edit');
-            });
-
-            el.btnLoadSample.addEventListener('click', () => {
-                appState.sourceLang = 'vi';
-                appState.targetLang = 'zh-TW';
-                appState.pairs = JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PAIRS));
-                appState.highlightedIndices.clear();
-                updateLanguageTabsUI();
-                switchMode('read');
-                renderPairs();
-                showToast('已還原預設越南文歌詞對照範例');
-            });
-
-            el.btnClearHighlight.addEventListener('click', () => {
-                appState.highlightedIndices.clear();
-                updateHighlightUIState();
-                window.getSelection()?.removeAllRanges();
-                hidePopover();
-            });
-
-            // 朗讀與複製整段
-            el.btnSpeakSource.addEventListener('click', () => {
-                const fullSrc = appState.pairs.map(p => p.source).join('。 ');
-                speakText(fullSrc, appState.sourceLang);
-            });
-            el.btnCopySource.addEventListener('click', () => {
-                const fullSrc = appState.pairs.map(p => p.source).join('\n');
-                copyToClipboard(fullSrc, '已複製全部原文');
-            });
-            el.btnSpeakTarget.addEventListener('click', () => {
-                const fullTgt = appState.pairs.map(p => p.target).join('。 ');
-                speakText(fullTgt, appState.targetLang);
-            });
-            el.btnCopyTarget.addEventListener('click', () => {
-                const fullTgt = appState.pairs.map(p => p.target).join('\n');
-                copyToClipboard(fullTgt, '已複製全部譯文');
-            });
-
-            // 語言切換
-            document.querySelectorAll('.lang-tab-src').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    appState.sourceLang = btn.dataset.lang;
-                    updateLanguageTabsUI();
-                    const currentText = appState.pairs.map(p => p.source).join('\n');
-                    if (currentText.trim()) translateFullText(currentText);
-                });
-            });
-
-            document.querySelectorAll('.lang-tab-tgt').forEach(btn => {
-                btn.addEventListener('click', () => {
-                    appState.targetLang = btn.dataset.lang;
-                    updateLanguageTabsUI();
-                    const currentText = appState.pairs.map(p => p.source).join('\n');
-                    if (currentText.trim()) translateFullText(currentText);
-                });
-            });
-
-            el.btnSwapLang.addEventListener('click', () => {
-                if (appState.sourceLang === 'auto') {
-                    showToast('「偵測語言」狀態下無法直接互換，請先指定來源語言');
-                    return;
-                }
-                const prevSrc = appState.sourceLang;
-                const prevTgt = appState.targetLang;
-
-                appState.sourceLang = prevTgt;
-                appState.targetLang = prevSrc;
-
-                if (appState.pairs.length > 0) {
-                    appState.pairs = appState.pairs.map(p => ({
-                        source: p.target,
-                        target: p.source
-                    }));
-                }
-
-                updateLanguageTabsUI();
-                renderPairs();
-                showToast(`已切換為 ${LANG_NAMES[appState.sourceLang]} ➔ ${LANG_NAMES[appState.targetLang]}`);
-            });
-
-            // API Key 設定彈窗事件
-            el.btnOpenSettings.addEventListener('click', () => openSettingsModal(false));
-            el.btnBannerSetupKey.addEventListener('click', () => openSettingsModal(false));
-            el.btnCloseSettings.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
-            el.btnCancelSettings.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
-
-            el.btnToggleKeyVisibility.addEventListener('click', () => {
-                el.inputApiKey.type = el.inputApiKey.type === 'password' ? 'text' : 'password';
-            });
-
-            el.btnSaveApiKey.addEventListener('click', () => {
-                const val = el.inputApiKey.value.trim();
-                if (!val) {
-                    showToast('請輸入有效的 Gemini API Key');
-                    return;
-                }
-                localStorage.setItem(STORAGE_KEY_NAME, val);
-                updateApiKeyStatusUI();
-                el.settingsModal.classList.add('hidden');
-                showToast('已儲存 Gemini API Key 至本機瀏覽器');
-            });
-
-            el.btnClearApiKey.addEventListener('click', () => {
-                localStorage.removeItem(STORAGE_KEY_NAME);
-                localStorage.removeItem('synctranslate_api_key');
-                el.inputApiKey.value = '';
-                updateApiKeyStatusUI();
-                showToast('已清除本機儲存的 API Key');
-                el.settingsModal.classList.add('hidden');
-            });
-        }
-
-        // 啟動應用程式
-        window.addEventListener('DOMContentLoaded', () => {
-            lucide.createIcons();
-            updateApiKeyStatusUI();
-            updateCacheBadge();
-            initEventListeners();
-            renderPairs();
-        });
-    </script>
+      }
+    }
+
+    async function showPopover(x, y, selectedText, indices) {
+      popTerm.textContent = selectedText;
+      popSourceBadge.textContent = "查詢中...";
+      popMeaning.textContent = "正在自動翻譯...";
+
+      if (indices.length > 0) {
+        const joinedTrans = indices.map(i => targetLines[i]).filter(Boolean).join(" ");
+        popLineTrans.textContent = joinedTrans ? `對應句譯：${joinedTrans}` : "";
+      } else {
+        popLineTrans.textContent = "";
+      }
+
+      const safeX = Math.min(Math.max(12, x), window.innerWidth - 336);
+      const safeY = Math.min(Math.max(12, y + 14), window.innerHeight - 180);
+      popover.style.left = `${safeX}px`;
+      popover.style.top = `${safeY}px`;
+      popover.style.display = "block";
+
+      const result = await resolveWordMeaning(selectedText);
+      if (!result) return;
+      popSourceBadge.textContent = result.badge;
+      popMeaning.textContent = result.text;
+    }
+
+    function hidePopover() {
+      popover.style.display = "none";
+    }
+
+    document.addEventListener("mouseup", (e) => {
+      if (isEditMode) return;
+      if (popover.contains(e.target)) return;
+
+      const selection = window.getSelection();
+      const selectedText = selection ? selection.toString().trim() : "";
+
+      if (!selectedText || selection.rangeCount === 0) {
+        clearSyncedHighlights();
+        hidePopover();
+        return;
+      }
+
+      const range = selection.getRangeAt(0);
+      const inSource = sourceView.contains(range.commonAncestorContainer);
+      const inTarget = targetView.contains(range.commonAncestorContainer);
+
+      if (inSource) {
+        const indices = getSelectedLineIndices(range, "source");
+        syncHighlightByIndices(indices, "target", true);
+        showPopover(e.clientX, e.clientY, selectedText, indices);
+      } else if (inTarget) {
+        const indices = getSelectedLineIndices(range, "target");
+        syncHighlightByIndices(indices, "source", true);
+        hidePopover();
+      }
+    });
+
+    popClose.addEventListener("click", hidePopover);
+    btnView.addEventListener("click", () => setMode(false));
+    btnEdit.addEventListener("click", () => setMode(true));
+
+    btnRetranslateAll.addEventListener("click", async () => {
+      if (isEditMode) {
+        sourceLines = normalizeLines(sourceEditor.value);
+        targetLines = normalizeLines(targetEditor.value);
+        await setMode(false);
+      }
+      await autoTranslateChangedLines(true);
+    });
+
+    langFromSelect.addEventListener("change", async () => {
+      if (!isEditMode) {
+        await autoTranslateChangedLines(true);
+      }
+    });
+
+    syncEditorsFromLines();
+  </script>
 </body>
 </html>
