@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>雙向同步對照與自動翻譯</title>
+  <title>雙向同步對照與自動翻譯（含讀音）</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     .line-row {
@@ -20,7 +20,7 @@
     #lookup-popover {
       position: fixed;
       z-index: 50;
-      max-width: 320px;
+      max-width: 340px;
       display: none;
     }
   </style>
@@ -29,7 +29,7 @@
   <header class="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-2">
       <span class="font-bold text-lg text-slate-900">SyncRead 自動對照翻譯</span>
-      <span id="status-badge" class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">免金鑰 · 逐行自動翻譯</span>
+      <span id="status-badge" class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">免金鑰 · 支援讀音</span>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
@@ -43,6 +43,12 @@
         </select>
       </label>
 
+      <label class="text-xs text-slate-600 flex items-center gap-1 cursor-pointer select-none bg-slate-100 px-2.5 py-1.5 rounded-lg">
+        <input type="checkbox" id="auto-speak" class="rounded accent-blue-600" />
+        <span>反白自動朗讀</span>
+      </label>
+
+      <button type="button" id="btn-stop-speak" class="px-2.5 py-1.5 text-xs rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200">停止朗讀</button>
       <button type="button" id="btn-retranslate-all" class="px-3 py-1.5 text-sm rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">全部重新翻譯</button>
       <button type="button" id="btn-mode-view" class="px-3 py-1.5 text-sm rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200">對照反白模式</button>
       <button type="button" id="btn-mode-edit" class="px-3 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-medium">編輯雙語內容</button>
@@ -71,11 +77,16 @@
     </section>
   </main>
 
-  <!-- 懸浮單詞/句子快查框 -->
+  <!-- 懸浮單詞/句子快查與發音框 -->
   <div id="lookup-popover" class="bg-white border border-slate-200 rounded-xl shadow-xl p-3.5 text-sm">
     <div class="flex items-start justify-between gap-2 mb-1">
       <span id="pop-term" class="font-bold text-blue-700 break-words"></span>
       <button type="button" id="pop-close" class="text-slate-400 hover:text-slate-600 text-xs px-1">✕</button>
+    </div>
+    <div class="flex items-center gap-2 mb-1.5">
+      <button type="button" id="btn-speak-term" class="px-2.5 py-1 text-xs rounded-md bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium">🔊 朗讀選字</button>
+      <button type="button" id="btn-speak-line" class="px-2.5 py-1 text-xs rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200">🔉 朗讀整句</button>
+      <span id="pop-voice-status" class="text-[11px] text-slate-400"></span>
     </div>
     <div id="pop-source-badge" class="text-[11px] text-slate-400 mb-1"></div>
     <div id="pop-meaning" class="text-slate-700 leading-relaxed"></div>
@@ -97,7 +108,6 @@
       "原本忽略的細節，重新變得清晰起來。"
     ];
 
-    // 記錄每行最後一次翻譯時的原文快照，用來判斷該行是否被修改
     let lastTranslatedSource = [...sourceLines];
 
     const translationCache = new Map([
@@ -106,6 +116,13 @@
       ["en:zh-TW:steps slow down along the familiar path.", "沿著熟悉的小徑，腳步漸漸慢了下來。"],
       ["en:zh-TW:small details begin to feel clear again.", "原本忽略的細節，重新變得清晰起來。"]
     ]);
+
+    const speechLocaleMap = {
+      en: "en-US",
+      vi: "vi-VN",
+      ja: "ja-JP",
+      ko: "ko-KR"
+    };
 
     const sourceView = document.getElementById("source-view");
     const targetView = document.getElementById("target-view");
@@ -117,17 +134,74 @@
     const btnView = document.getElementById("btn-mode-view");
     const btnEdit = document.getElementById("btn-mode-edit");
     const btnRetranslateAll = document.getElementById("btn-retranslate-all");
+    const btnStopSpeak = document.getElementById("btn-stop-speak");
+    const autoSpeakCheckbox = document.getElementById("auto-speak");
     const langFromSelect = document.getElementById("lang-from");
     const popover = document.getElementById("lookup-popover");
     const popTerm = document.getElementById("pop-term");
+    const popVoiceStatus = document.getElementById("pop-voice-status");
     const popSourceBadge = document.getElementById("pop-source-badge");
     const popMeaning = document.getElementById("pop-meaning");
     const popLineTrans = document.getElementById("pop-line-trans");
     const popClose = document.getElementById("pop-close");
+    const btnSpeakTerm = document.getElementById("btn-speak-term");
+    const btnSpeakLine = document.getElementById("btn-speak-line");
 
     let isEditMode = true;
     let activeWordAbortController = null;
     let batchJobToken = 0;
+    let currentSelectedTerm = "";
+    let currentSelectedIndices = [];
+
+    function stopSpeech() {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      popVoiceStatus.textContent = "";
+    }
+
+    function speakText(text, langCode = langFromSelect.value) {
+      const clean = (text || "").trim();
+      if (!clean) return;
+
+      if (!("speechSynthesis" in window)) {
+        popVoiceStatus.textContent = "此瀏覽器不支援語音朗讀";
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      const targetLocale = speechLocaleMap[langCode] || langCode;
+      utter.lang = targetLocale;
+      utter.rate = 0.95;
+
+      const voices = window.speechSynthesis.getVoices();
+      const matchedVoice =
+        voices.find(v => v.lang.toLowerCase() === targetLocale.toLowerCase()) ||
+        voices.find(v => v.lang.toLowerCase().startsWith(langCode.toLowerCase()));
+
+      if (matchedVoice) {
+        utter.voice = matchedVoice;
+        popVoiceStatus.textContent = `朗讀中 (${matchedVoice.lang})`;
+      } else {
+        popVoiceStatus.textContent = `嘗試朗讀 (${targetLocale})`;
+      }
+
+      utter.onend = () => {
+        popVoiceStatus.textContent = "";
+      };
+      utter.onerror = () => {
+        popVoiceStatus.textContent = "目前裝置可能無此語音包";
+      };
+
+      window.speechSynthesis.speak(utter);
+    }
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    }
 
     function syncEditorsFromLines() {
       sourceEditor.value = sourceLines.join("\n");
@@ -192,13 +266,11 @@
       return translated;
     }
 
-    // 逐行自動翻譯變更或空白的譯文
     async function autoTranslateChangedLines(forceAll = false) {
       const jobId = ++batchJobToken;
       const fromLang = langFromSelect.value;
       const toLang = "zh-TW";
 
-      // 對齊陣列長度
       targetLines = sourceLines.map((line, idx) => targetLines[idx] ?? "");
 
       const indicesToTranslate = [];
@@ -279,7 +351,7 @@
         targetEditor.classList.add("hidden");
         sourceView.classList.remove("hidden");
         targetView.classList.remove("hidden");
-        sourceHint.textContent = "反白單詞或句子可同步右側與查詞";
+        sourceHint.textContent = "反白單詞或句子可同步右側、查詞與朗讀";
         targetHint.textContent = "支援雙向同步高亮";
 
         await autoTranslateChangedLines(false);
@@ -350,7 +422,11 @@
     }
 
     async function showPopover(x, y, selectedText, indices) {
+      currentSelectedTerm = selectedText;
+      currentSelectedIndices = indices;
+
       popTerm.textContent = selectedText;
+      popVoiceStatus.textContent = "";
       popSourceBadge.textContent = "查詢中...";
       popMeaning.textContent = "正在自動翻譯...";
 
@@ -361,11 +437,15 @@
         popLineTrans.textContent = "";
       }
 
-      const safeX = Math.min(Math.max(12, x), window.innerWidth - 336);
-      const safeY = Math.min(Math.max(12, y + 14), window.innerHeight - 180);
+      const safeX = Math.min(Math.max(12, x), window.innerWidth - 356);
+      const safeY = Math.min(Math.max(12, y + 14), window.innerHeight - 200);
       popover.style.left = `${safeX}px`;
       popover.style.top = `${safeY}px`;
       popover.style.display = "block";
+
+      if (autoSpeakCheckbox.checked) {
+        speakText(selectedText, langFromSelect.value);
+      }
 
       const result = await resolveWordMeaning(selectedText);
       if (!result) return;
@@ -375,7 +455,22 @@
 
     function hidePopover() {
       popover.style.display = "none";
+      stopSpeech();
     }
+
+    btnSpeakTerm.addEventListener("click", () => {
+      speakText(currentSelectedTerm, langFromSelect.value);
+    });
+
+    btnSpeakLine.addEventListener("click", () => {
+      const fullLine = currentSelectedIndices
+        .map(i => sourceLines[i])
+        .filter(Boolean)
+        .join(" ");
+      speakText(fullLine || currentSelectedTerm, langFromSelect.value);
+    });
+
+    btnStopSpeak.addEventListener("click", stopSpeech);
 
     document.addEventListener("mouseup", (e) => {
       if (isEditMode) return;
