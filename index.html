@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SyncTranslate AI - 雙向同步反白與極速詞典翻譯器</title>
+    <!-- 內聯 SVG Favicon 避免本機開啟時出現 favicon.ico 404 錯誤 -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231a73e8'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='bold' fill='white' text-anchor='middle'%3E文%3C/text%3E%3C/svg%3E">
     <!-- 載入 Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- 載入 Google Fonts (Inter 與 Noto Sans TC) -->
@@ -133,12 +135,26 @@
                     <i data-lucide="mouse-pointer-click" class="w-3.5 h-3.5 text-brand-600"></i>
                     <span>提示：反白左側原文即同步高亮譯文，並透過 <b>SSE 串流 / 快取</b> 秒出詞義</span>
                 </div>
-                <button id="btnOpenSettings" title="API 金鑰設定（選填）" class="text-xs sm:text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-slate-100 p-2 rounded-lg transition-colors border border-slate-200 bg-white">
-                    <i data-lucide="key-round" class="w-4 h-4"></i>
+                <button id="btnOpenSettings" title="設定 Gemini API Key" class="relative text-xs sm:text-sm font-medium text-slate-700 hover:text-brand-600 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors border border-slate-200 bg-white flex items-center gap-1.5">
+                    <span id="apiKeyStatusDot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+                    <i data-lucide="settings" class="w-4 h-4 text-slate-500"></i>
+                    <span id="apiKeyBtnLabel">API Key 設定</span>
                 </button>
                 <button id="btnLoadSample" class="text-xs sm:text-sm font-medium text-slate-600 hover:text-brand-600 hover:bg-brand-50 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 border border-slate-200 bg-white">
                     <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-                    <span>載入預設範例</span>
+                    <span class="hidden sm:inline">載入預設範例</span>
+                </button>
+            </div>
+        </div>
+        <!-- 本機未設定 API Key 時的友善提醒橫幅 -->
+        <div id="apiKeyBanner" class="hidden bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-900">
+            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0"></i>
+                    <span>目前偵測為本機/獨立開啟模式且尚未設定 <b>Gemini API Key</b>（預設範例與快取單詞仍可直接試用，翻譯新內容前請先設定金鑰）。</span>
+                </div>
+                <button id="btnBannerSetupKey" class="font-semibold text-amber-800 underline hover:text-amber-950 shrink-0">
+                    立即設定 API Key →
                 </button>
             </div>
         </div>
@@ -152,12 +168,13 @@
             
             <!-- 左側：來源語言選擇 -->
             <div class="flex items-center gap-1 flex-1 min-w-[220px] overflow-x-auto no-scrollbar" id="sourceLangTabs">
-                <button data-lang="auto" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">偵測語言</button>
+                <button data-lang="auto" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">自動偵測</button>
                 <button data-lang="vi" class="lang-tab-src px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap">越南文</button>
                 <button data-lang="en" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">英文</button>
                 <button data-lang="ja" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">日文</button>
                 <button data-lang="ko" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">韓文</button>
-                <button data-lang="zh-TW" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">中文 (繁體)</button>
+                <button data-lang="fr" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">法文</button>
+                <button data-lang="zh-TW" class="lang-tab-src px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">繁體中文</button>
             </div>
 
             <!-- 中間：互換語言按鈕 -->
@@ -169,7 +186,7 @@
 
             <!-- 右側：目標語言選擇 -->
             <div class="flex items-center justify-end gap-1 flex-1 min-w-[220px] overflow-x-auto no-scrollbar" id="targetLangTabs">
-                <button data-lang="zh-TW" class="lang-tab-tgt px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap">中文 (繁體)</button>
+                <button data-lang="zh-TW" class="lang-tab-tgt px-3 py-1.5 text-sm font-semibold rounded-lg transition-all text-brand-600 bg-brand-50 whitespace-nowrap">繁體中文</button>
                 <button data-lang="en" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">英文</button>
                 <button data-lang="ja" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">日文</button>
                 <button data-lang="ko" class="lang-tab-tgt px-3 py-1.5 text-sm font-medium rounded-lg transition-all text-slate-600 hover:bg-slate-100 whitespace-nowrap">韓文</button>
@@ -275,52 +292,52 @@
                             <span class="hidden sm:inline">朗讀譯文</span>
                         </button>
                         <button id="btnCopyTarget" title="複製全部譯文" class="p-2 text-slate-500 hover:text-brand-600 hover:bg-brand-100/60 rounded-full transition-colors flex items-center gap-1.5 text-xs font-medium">
-                            <i data-lucide="copy" class="w-4 h-4"></i>
-                            <span class="hidden sm:inline">複製譯文</span>
-                        </button>
+    <!-- API Key 設定彈窗 (持久化儲存於 localStorage: gemini_api_key) -->
+    <div id="settingsModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-xl border border-slate-200 space-y-4 animate-pop-in">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                    <div class="w-7 h-7 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
+                        <i data-lucide="key-round" class="w-4 h-4"></i>
                     </div>
-                    <button id="btnClearHighlight" class="hidden text-xs font-medium text-brand-600 hover:underline">
-                        清除反白標記
+                    <span>設定 Gemini API Key</span>
+                </h3>
+                <button id="btnCloseSettings" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            
+            <div id="modalAlertMessage" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl">
+                請先輸入有效的 Gemini API Key，才能進行新文章翻譯與即時單詞解析。
+            </div>
+
+            <p class="text-xs text-slate-600 leading-relaxed">
+                金鑰僅會儲存在您本機瀏覽器的 <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">localStorage</code> 中，不會上傳至任何第三方伺服器。您可以前往 
+                <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="text-brand-600 font-semibold underline hover:text-brand-700 inline-flex items-center gap-0.5">
+                    Google AI Studio 免費取得 API Key
+                    <i data-lucide="external-link" class="w-3 h-3"></i>
+                </a>。
+            </p>
+
+            <div class="relative">
+                <input id="inputApiKey" type="password" placeholder="請貼上 AIzaSy 開頭的 Gemini API Key..." class="w-full pl-3.5 pr-10 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono">
+                <button id="btnToggleKeyVisibility" type="button" title="顯示/隱藏金鑰" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1">
+                    <i id="eyeIcon" data-lucide="eye" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+                <button id="btnClearApiKey" type="button" class="px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 rounded-xl transition-colors">
+                    清除已存金鑰
+                </button>
+                <div class="flex items-center gap-2">
+                    <button id="btnCancelSettings" type="button" class="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+                        取消
+                    </button>
+                    <button id="btnSaveApiKey" type="button" class="px-4 py-2 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700 rounded-xl shadow-sm transition-colors">
+                        儲存並套用
                     </button>
                 </div>
-            </div>
-        </div>
-    </main>
-
-    <!-- ==================== 極簡極速懸浮氣泡框 (Ultra-Fast Floating Popover) ==================== -->
-    <div id="selectionPopover" class="hidden fixed z-50 w-[290px] sm:w-[320px] bg-white rounded-2xl border border-slate-200 shadow-popover overflow-hidden animate-pop-in">
-        <!-- 頂部精簡狀態列 -->
-        <div class="bg-slate-900 px-3.5 py-2 flex items-center justify-between text-white">
-            <div class="flex items-center gap-2 min-w-0">
-                <span id="popoverSourceTag" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-600 text-white whitespace-nowrap">
-                    ⚡ 串流解析
-                </span>
-                <span id="popoverLatencyText" class="text-[11px] text-slate-400 font-mono truncate"></span>
-            </div>
-            <button id="btnClosePopover" class="text-slate-400 hover:text-white p-0.5 rounded transition-colors">
-                <i data-lucide="x" class="w-3.5 h-3.5"></i>
-            </button>
-        </div>
-
-        <!-- 精簡核心內容區 (無例句、零冗餘) -->
-        <div class="p-3.5 space-y-2.5">
-            <!-- 選取原文 + 發音/複製按鈕 -->
-            <div class="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
-                <p id="popoverSelectedText" class="text-sm font-semibold text-slate-700 break-words leading-snug flex-1"></p>
-                <div class="flex items-center gap-1 shrink-0">
-                    <button id="btnPopoverSpeak" title="發音朗讀" class="p-1.5 rounded-lg bg-brand-50 text-brand-600 hover:bg-brand-100 transition-colors">
-                        <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                    </button>
-                    <button id="btnPopoverCopy" title="複製譯文" class="p-1.5 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors">
-                        <i data-lucide="copy" class="w-3.5 h-3.5"></i>
-                    </button>
-                </div>
-            </div>
-
-            <!-- 詞性 + 核心譯文輸出區 -->
-            <div class="min-h-[32px] flex items-center gap-2 flex-wrap">
-                <span id="popoverPosBadge" class="hidden text-xs font-semibold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 shrink-0"></span>
-                <span id="popoverTranslationText" class="text-base font-bold text-brand-600 leading-snug break-words"></span>
             </div>
         </div>
     </div>
@@ -379,7 +396,8 @@
             'zh-TW': '繁體中文',
             'en': '英文',
             'ja': '日文',
-            'ko': '韓文'
+            'ko': '韓文',
+            'fr': '法文'
         };
 
         const SPEECH_LANG_CODES = {
@@ -388,39 +406,63 @@
             'en': 'en-US',
             'ja': 'ja-JP',
             'ko': 'ko-KR',
+            'fr': 'fr-FR',
             'auto': 'vi-VN'
         };
-
-        // L1 記憶體快取 Map: Key = `${sourceLang}:${targetLang}:${selectedText.toLowerCase()}`
-        // Value = { pos: string, translation: string }
-        const wordCacheMap = new Map();
-
-        // 預熱常見歌詞單詞進 L1 快取（示範用，讓常見單字首次點選也能 0ms 秒跳，其餘新詞則走 SSE 串流）
-        wordCacheMap.set('vi:zh-TW:bàn chân', { pos: '名詞', translation: '雙腳、腳步' });
-        wordCacheMap.set('vi:zh-TW:rong chơi', { pos: '動詞片語', translation: '自由漫步、閒逛遊玩' });
-        wordCacheMap.set('vi:zh-TW:cơn gió', { pos: '名詞', translation: '一陣風、微風' });
-        wordCacheMap.set('vi:zh-TW:thế giới', { pos: '名詞', translation: '世界' });
-        wordCacheMap.set('vi:zh-TW:trái tim', { pos: '名詞', translation: '心靈、心臟' });
-        wordCacheMap.set('vi:zh-TW:bầu trời', { pos: '名詞', translation: '天空' });
-
-        let appState = {
-            sourceLang: 'vi',
-            targetLang: 'zh-TW',
-            mode: 'read', // 'read' | 'edit'
-            pairs: JSON.parse(JSON.stringify(DEFAULT_SAMPLE_PAIRS)),
-            highlightedIndices: new Set(),
-            currentSelectedText: '',
-            currentTranslationResult: ''
-        };
-
-        // API 金鑰取得輔助（優先使用環境自動注入的空字串代理，若本機有設定則讀取 localStorage）
+        // API 金鑰管理：相容 Canvas 預覽環境與下載後的本機檔案 (localStorage: gemini_api_key)
         const apiKey = "";
-        const GEMINI_MODEL = "gemini-3-flash-preview";
+        const STORAGE_KEY_NAME = 'gemini_api_key';
+        const PRIMARY_MODEL = "gemini-2.5-flash";
+        const FALLBACK_MODEL = "gemini-3-flash-preview";
+
+        // 偵測是否處於需要自行提供金鑰的本機/獨立網域環境
+        function isStandaloneEnvironment() {
+            const proto = window.location.protocol;
+            const host = window.location.hostname;
+            if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '') {
+                return true;
+            }
+            return !(apiKey && apiKey.trim() !== "") && !window.GEMINI_API_KEY;
+        }
 
         function getEffectiveApiKey() {
-            if (apiKey && apiKey.trim() !== "") return apiKey;
+            const savedKey = localStorage.getItem(STORAGE_KEY_NAME) || localStorage.getItem('synctranslate_api_key');
+            if (savedKey && savedKey.trim() !== "") return savedKey.trim();
+            if (apiKey && apiKey.trim() !== "") return apiKey.trim();
             if (window.GEMINI_API_KEY) return window.GEMINI_API_KEY;
-            return localStorage.getItem('synctranslate_api_key') || "";
+            return "";
+        }
+
+        function updateApiKeyStatusUI() {
+            const key = getEffectiveApiKey();
+            const standalone = isStandaloneEnvironment();
+
+            if (key) {
+                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                el.apiKeyBtnLabel.textContent = 'API Key 已設定';
+                el.apiKeyBanner.classList.add('hidden');
+            } else if (standalone) {
+                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-ping';
+                el.apiKeyBtnLabel.textContent = '請設定 API Key';
+                el.apiKeyBanner.classList.remove('hidden');
+            } else {
+                // Canvas 預覽環境自動代理模式
+                el.apiKeyStatusDot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+                el.apiKeyBtnLabel.textContent = 'API Key 設定';
+                el.apiKeyBanner.classList.add('hidden');
+            }
+        }
+
+        function openSettingsModal(showWarning = false) {
+            el.inputApiKey.value = localStorage.getItem(STORAGE_KEY_NAME) || '';
+            el.inputApiKey.type = 'password';
+            if (showWarning) {
+                el.modalAlertMessage.classList.remove('hidden');
+            } else {
+                el.modalAlertMessage.classList.add('hidden');
+            }
+            el.settingsModal.classList.remove('hidden');
+            setTimeout(() => el.inputApiKey.focus(), 50);
         }
 
         // 防抖與串流請求中斷控制
@@ -463,10 +505,17 @@
             // Settings Modal
             settingsModal: document.getElementById('settingsModal'),
             btnOpenSettings: document.getElementById('btnOpenSettings'),
+            btnBannerSetupKey: document.getElementById('btnBannerSetupKey'),
             btnCloseSettings: document.getElementById('btnCloseSettings'),
+            btnCancelSettings: document.getElementById('btnCancelSettings'),
             inputApiKey: document.getElementById('inputApiKey'),
+            btnToggleKeyVisibility: document.getElementById('btnToggleKeyVisibility'),
             btnSaveApiKey: document.getElementById('btnSaveApiKey'),
             btnClearApiKey: document.getElementById('btnClearApiKey'),
+            apiKeyStatusDot: document.getElementById('apiKeyStatusDot'),
+            apiKeyBtnLabel: document.getElementById('apiKeyBtnLabel'),
+            apiKeyBanner: document.getElementById('apiKeyBanner'),
+            modalAlertMessage: document.getElementById('modalAlertMessage'),
             // Toast
             toast: document.getElementById('toastNotification'),
             toastMsg: document.getElementById('toastMessage')
@@ -623,7 +672,7 @@
                     const rect = range.getBoundingClientRect();
                     clearTimeout(selectionDebounceTimer);
 
-                    // L1 與 L2 若命中，完全不需防抖直接 0ms 秒跳；若需走 L3 串流則做 120ms 防抖避免拖曳過程中重複發送
+                    // L1 與 L2 若命中，完全不需防抖直接 0ms 秒跳；若需走 L3 串流則做 140ms 防抖避免拖曳過程中重複發送
                     const normalizedKey = `${appState.sourceLang}:${appState.targetLang}:${selectedText.toLowerCase()}`;
                     const exactLineMatch = findExactLineMatch(selectedText);
 
@@ -632,7 +681,7 @@
                     } else {
                         selectionDebounceTimer = setTimeout(() => {
                             triggerUltraFastLookup(selectedText, rect);
-                        }, 120);
+                        }, 140);
                     }
                 }
             }
@@ -760,6 +809,21 @@
             // ------------------------------------------------------------------------
             // Tier 3: L3 Gemini Streaming SSE 串流極速輸出
             // ------------------------------------------------------------------------
+            const keyParam = getEffectiveApiKey();
+            if (!keyParam && isStandaloneEnvironment()) {
+                renderPopoverContent({
+                    pos: '需設定金鑰',
+                    translation: '請先設定 Gemini API Key 才能查詢新單詞',
+                    badgeText: '未設定 Key',
+                    badgeClass: 'bg-amber-500 text-white',
+                    latencyText: '',
+                    isStreaming: false
+                });
+                positionPopover(rect);
+                openSettingsModal(true);
+                return;
+            }
+
             if (currentAbortController) {
                 currentAbortController.abort();
             }
@@ -789,19 +853,29 @@
                 }
             };
 
-            const keyParam = getEffectiveApiKey();
-            const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse&key=${keyParam}`;
+            const streamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${PRIMARY_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyParam)}`;
 
             try {
-                const response = await fetch(streamUrl, {
+                let response = await fetch(streamUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload),
                     signal
                 });
 
+                // 若主模型回傳 404，自動降級嘗試備援模型
+                if (response.status === 404) {
+                    const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${FALLBACK_MODEL}:streamGenerateContent?alt=sse&key=${encodeURIComponent(keyParam)}`;
+                    response = await fetch(fallbackUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload),
+                        signal
+                    });
+                }
+
                 if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}`);
+                    throw new Error(`HTTP_${response.status}`);
                 }
 
                 const reader = response.body.getReader();
@@ -874,10 +948,16 @@
                     // 使用者快速切換選取，正常中止舊請求
                     return;
                 }
+                let errorDetail = '連線異常，請檢查網路狀態或 API Key 設定';
+                if (err.message === 'HTTP_400' || err.message === 'HTTP_403') {
+                    errorDetail = 'API Key 無效或未啟用權限 (403)，請點擊右上角重新設定';
+                } else if (err.message === 'HTTP_429') {
+                    errorDetail = '請求過於頻繁或額度已滿 (429)，請稍候再試';
+                }
                 renderPopoverContent({
-                    pos: '提示',
-                    translation: '串流連線失敗，請點擊右上角鑰匙確認 API Key 或稍後重試',
-                    badgeText: '連線異常',
+                    pos: '錯誤',
+                    translation: errorDetail,
+                    badgeText: '翻譯失敗',
                     badgeClass: 'bg-rose-500 text-white',
                     latencyText: '',
                     isStreaming: false
@@ -932,6 +1012,12 @@
                 return;
             }
 
+            const keyParam = getEffectiveApiKey();
+            if (!keyParam && isStandaloneEnvironment()) {
+                openSettingsModal(true);
+                return;
+            }
+
             switchMode('read');
             el.translatingSpinner.classList.remove('hidden');
 
@@ -979,24 +1065,27 @@ ${JSON.stringify(lines)}`;
                 }
             };
 
-            const keyParam = getEffectiveApiKey();
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${keyParam}`;
+            const primaryUrl = `https://generativelanguage.googleapis.com/v1beta/models/${PRIMARY_MODEL}:generateContent?key=${encodeURIComponent(keyParam)}`;
+            const fallbackUrl = `https://generativelanguage.googleapis.com/v1beta/models/${FALLBACK_MODEL}:generateContent?key=${encodeURIComponent(keyParam)}`;
 
             try {
-                let response;
-                let delay = 800;
-                for (let attempt = 0; attempt < 3; attempt++) {
-                    response = await fetch(url, {
+                let response = await fetch(primaryUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (response.status === 404) {
+                    response = await fetch(fallbackUrl, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(payload)
                     });
-                    if (response.ok) break;
-                    await new Promise(r => setTimeout(r, delay));
-                    delay *= 2;
                 }
 
-                if (!response || !response.ok) throw new Error('Translation API error');
+                if (!response || !response.ok) {
+                    throw new Error(`HTTP_${response ? response.status : 'NETWORK'}`);
+                }
 
                 const data = await response.json();
                 const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1011,8 +1100,15 @@ ${JSON.stringify(lines)}`;
                 renderPairs();
                 showToast('AI 逐行對照翻譯完成');
             } catch (error) {
-                showToast('翻譯發生錯誤，請確認 API Key 或網路連線');
-                appState.pairs = lines.map(src => ({ source: src, target: '翻譯失敗，請重試' }));
+                let msg = '翻譯發生錯誤，請確認 API Key 或網路連線';
+                if (error.message === 'HTTP_400' || error.message === 'HTTP_403') {
+                    msg = 'API Key 無效或無權限 (403)，請檢查金鑰設定';
+                    openSettingsModal(true);
+                } else if (error.message === 'HTTP_429') {
+                    msg = 'API 請求超過頻率限制 (429)，請稍候幾秒再試';
+                }
+                showToast(msg);
+                appState.pairs = lines.map(src => ({ source: src, target: `（${msg}）` }));
                 renderPairs();
             } finally {
                 el.translatingSpinner.classList.add('hidden');
@@ -1243,25 +1339,33 @@ ${JSON.stringify(lines)}`;
             });
 
             // API Key 設定彈窗事件
-            el.btnOpenSettings.addEventListener('click', () => {
-                el.inputApiKey.value = localStorage.getItem('synctranslate_api_key') || '';
-                el.settingsModal.classList.remove('hidden');
+            el.btnOpenSettings.addEventListener('click', () => openSettingsModal(false));
+            el.btnBannerSetupKey.addEventListener('click', () => openSettingsModal(false));
+            el.btnCloseSettings.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
+            el.btnCancelSettings.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
+
+            el.btnToggleKeyVisibility.addEventListener('click', () => {
+                el.inputApiKey.type = el.inputApiKey.type === 'password' ? 'text' : 'password';
             });
-            el.btnCloseSettings.addEventListener('click', () => {
-                el.settingsModal.classList.add('hidden');
-            });
+
             el.btnSaveApiKey.addEventListener('click', () => {
                 const val = el.inputApiKey.value.trim();
-                if (val) {
-                    localStorage.setItem('synctranslate_api_key', val);
-                    showToast('已儲存自訂 API 金鑰');
+                if (!val) {
+                    showToast('請輸入有效的 Gemini API Key');
+                    return;
                 }
+                localStorage.setItem(STORAGE_KEY_NAME, val);
+                updateApiKeyStatusUI();
                 el.settingsModal.classList.add('hidden');
+                showToast('已儲存 Gemini API Key 至本機瀏覽器');
             });
+
             el.btnClearApiKey.addEventListener('click', () => {
+                localStorage.removeItem(STORAGE_KEY_NAME);
                 localStorage.removeItem('synctranslate_api_key');
                 el.inputApiKey.value = '';
-                showToast('已清除自訂金鑰');
+                updateApiKeyStatusUI();
+                showToast('已清除本機儲存的 API Key');
                 el.settingsModal.classList.add('hidden');
             });
         }
@@ -1269,6 +1373,7 @@ ${JSON.stringify(lines)}`;
         // 啟動應用程式
         window.addEventListener('DOMContentLoaded', () => {
             lucide.createIcons();
+            updateApiKeyStatusUI();
             updateCacheBadge();
             initEventListeners();
             renderPairs();
