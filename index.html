@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>雙向同步對照與自動翻譯（含讀音）</title>
+  <title>雙向同步對照與自動翻譯（跨裝置讀音）</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
     .line-row {
@@ -29,7 +29,7 @@
   <header class="bg-white border-b border-slate-200 px-6 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-2">
       <span class="font-bold text-lg text-slate-900">SyncRead 自動對照翻譯</span>
-      <span id="status-badge" class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">免金鑰 · 支援讀音</span>
+      <span id="status-badge" class="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">免金鑰 · 跨裝置語音</span>
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
@@ -117,6 +117,8 @@
       ["en:zh-TW:small details begin to feel clear again.", "原本忽略的細節，重新變得清晰起來。"]
     ]);
 
+    const audioUrlCache = new Map();
+
     const speechLocaleMap = {
       en: "en-US",
       vi: "vi-VN",
@@ -152,28 +154,32 @@
     let batchJobToken = 0;
     let currentSelectedTerm = "";
     let currentSelectedIndices = [];
+    let currentAudio = null;
+    let speakToken = 0;
 
     function stopSpeech() {
+      speakToken += 1;
+      if (currentAudio) {
+        currentAudio.pause();
+        currentAudio.currentTime = 0;
+        currentAudio = null;
+      }
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
       popVoiceStatus.textContent = "";
     }
 
-    function speakText(text, langCode = langFromSelect.value) {
-      const clean = (text || "").trim();
-      if (!clean) return;
-
+    function speakWithLocalTTS(text, langCode) {
       if (!("speechSynthesis" in window)) {
-        popVoiceStatus.textContent = "此瀏覽器不支援語音朗讀";
+        popVoiceStatus.textContent = "目前無法播放語音";
         return;
       }
-
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(clean);
+      const utter = new SpeechSynthesisUtterance(text);
       const targetLocale = speechLocaleMap[langCode] || langCode;
       utter.lang = targetLocale;
-      utter.rate = 0.95;
+      utter.rate = langCode === "vi" ? 0.88 : 0.95;
 
       const voices = window.speechSynthesis.getVoices();
       const matchedVoice =
@@ -182,19 +188,71 @@
 
       if (matchedVoice) {
         utter.voice = matchedVoice;
-        popVoiceStatus.textContent = `朗讀中 (${matchedVoice.lang})`;
-      } else {
-        popVoiceStatus.textContent = `嘗試朗讀 (${targetLocale})`;
       }
-
+      popVoiceStatus.textContent = "本機語音朗讀中";
       utter.onend = () => {
         popVoiceStatus.textContent = "";
       };
       utter.onerror = () => {
-        popVoiceStatus.textContent = "目前裝置可能無此語音包";
+        popVoiceStatus.textContent = "裝置無對應語音包";
       };
-
       window.speechSynthesis.speak(utter);
+    }
+
+    function buildCloudTtsUrl(text, langCode) {
+      const tlMap = {
+        en: "en",
+        vi: "vi",
+        ja: "ja",
+        ko: "ko"
+      };
+      const tl = tlMap[langCode] || langCode;
+      return `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`;
+    }
+
+    async function speakText(text, langCode = langFromSelect.value) {
+      const clean = (text || "").trim();
+      if (!clean) return;
+
+      stopSpeech();
+      const token = speakToken;
+      const cacheKey = `${langCode}:${clean.toLowerCase()}`;
+      popVoiceStatus.textContent = "載入語音中...";
+
+      try {
+        let audioSrc = audioUrlCache.get(cacheKey);
+        if (!audioSrc) {
+          audioSrc = buildCloudTtsUrl(clean, langCode);
+          audioUrlCache.set(cacheKey, audioSrc);
+        }
+
+        const audio = new Audio(audioSrc);
+        currentAudio = audio;
+
+        audio.onplay = () => {
+          if (token === speakToken) {
+            popVoiceStatus.textContent = `朗讀中 (${langCode})`;
+          }
+        };
+        audio.onended = () => {
+          if (token === speakToken) {
+            popVoiceStatus.textContent = "";
+            currentAudio = null;
+          }
+        };
+        audio.onerror = () => {
+          if (token === speakToken) {
+            currentAudio = null;
+            speakWithLocalTTS(clean, langCode);
+          }
+        };
+
+        await audio.play();
+      } catch (err) {
+        if (token === speakToken) {
+          speakWithLocalTTS(clean, langCode);
+        }
+      }
     }
 
     if ("speechSynthesis" in window) {
@@ -364,24 +422,17 @@
       });
     }
 
-    function syncHighlightByIndices(indices, targetSide, scrollIntoView = true) {
+    function syncHighlightByIndices(indices, targetSide) {
       clearSyncedHighlights();
       if (!indices.length) return;
 
       const container = targetSide === "target" ? targetView : sourceView;
-      let firstMatched = null;
-
       indices.forEach(idx => {
         const match = container.querySelector(`.line-row[data-index="${idx}"]`);
         if (match) {
           match.classList.add("synced-active");
-          if (!firstMatched) firstMatched = match;
         }
       });
-
-      if (scrollIntoView && firstMatched) {
-        firstMatched.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
     }
 
     function getSelectedLineIndices(range, side) {
@@ -472,7 +523,7 @@
 
     btnStopSpeak.addEventListener("click", stopSpeech);
 
-    document.addEventListener("mouseup", (e) => {
+    function handleSelectionEnd(e) {
       if (isEditMode) return;
       if (popover.contains(e.target)) return;
 
@@ -489,16 +540,23 @@
       const inSource = sourceView.contains(range.commonAncestorContainer);
       const inTarget = targetView.contains(range.commonAncestorContainer);
 
+      const touch = e.changedTouches && e.changedTouches[0];
+      const clientX = touch ? touch.clientX : (e.clientX || window.innerWidth / 2);
+      const clientY = touch ? touch.clientY : (e.clientY || window.innerHeight / 2);
+
       if (inSource) {
         const indices = getSelectedLineIndices(range, "source");
-        syncHighlightByIndices(indices, "target", true);
-        showPopover(e.clientX, e.clientY, selectedText, indices);
+        syncHighlightByIndices(indices, "target");
+        showPopover(clientX, clientY, selectedText, indices);
       } else if (inTarget) {
         const indices = getSelectedLineIndices(range, "target");
-        syncHighlightByIndices(indices, "source", true);
+        syncHighlightByIndices(indices, "source");
         hidePopover();
       }
-    });
+    }
+
+    document.addEventListener("mouseup", handleSelectionEnd);
+    document.addEventListener("touchend", handleSelectionEnd);
 
     popClose.addEventListener("click", hidePopover);
     btnView.addEventListener("click", () => setMode(false));
