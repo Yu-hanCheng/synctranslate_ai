@@ -210,77 +210,50 @@
       return `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(text)}`;
     }
 
-	function findLocalVoice(langCode) {
-	  if (!("speechSynthesis" in window)) return null;
-	  const voices = window.speechSynthesis.getVoices() || [];
-	  if (!voices.length) return null;
+    async function speakText(text, langCode = langFromSelect.value) {
+      const clean = (text || "").trim();
+      if (!clean) return;
 
-	  const targetLocale = (speechLocaleMap[langCode] || langCode).toLowerCase();
-	  const prefix = langCode.toLowerCase();
+      stopSpeech();
+      const token = speakToken;
+      const cacheKey = `${langCode}:${clean.toLowerCase()}`;
+      popVoiceStatus.textContent = "載入語音中...";
 
-	  return (
-		voices.find(v => (v.lang || "").toLowerCase() === targetLocale) ||
-		voices.find(v => (v.lang || "").toLowerCase().startsWith(prefix)) ||
-		null
-	  );
-	}
+      try {
+        let audioSrc = audioUrlCache.get(cacheKey);
+        if (!audioSrc) {
+          audioSrc = buildCloudTtsUrl(clean, langCode);
+          audioUrlCache.set(cacheKey, audioSrc);
+        }
 
-	async function speakWithOnlineFetch(clean, langCode, token) {
-	  const candidates = getOnlineTtsCandidates(clean, langCode);
+        const audio = new Audio(audioSrc);
+        currentAudio = audio;
 
-	  for (let i = 0; i < candidates.length; i++) {
-		if (token !== speakToken) return;
-		const item = candidates[i];
-		const cacheKey = `${item.name}:${langCode}:${clean.toLowerCase()}`;
-		popVoiceStatus.textContent = `無本機語音，抓取${item.name}中...`;
+        audio.onplay = () => {
+          if (token === speakToken) {
+            popVoiceStatus.textContent = `朗讀中 (${langCode})`;
+          }
+        };
+        audio.onended = () => {
+          if (token === speakToken) {
+            popVoiceStatus.textContent = "";
+            currentAudio = null;
+          }
+        };
+        audio.onerror = () => {
+          if (token === speakToken) {
+            currentAudio = null;
+            speakWithLocalTTS(clean, langCode);
+          }
+        };
 
-		try {
-		  const blobUrl = await fetchAudioBlobUrl(item.url, cacheKey);
-		  if (token !== speakToken) return;
-		  await playAudioBlobUrl(blobUrl, item.name, token);
-		  return;
-		} catch (err) {
-		  // 嘗試下一個線上來源
-		}
-	  }
-
-	  if (token === speakToken) {
-		popVoiceStatus.textContent = "本機無語音包且線上語音無法播放";
-	  }
-	}
-
-	async function speakText(text, langCode = langFromSelect.value) {
-	  const clean = (text || "").trim();
-	  if (!clean) return;
-
-	  stopSpeech();
-	  const token = speakToken;
-	  const localVoice = findLocalVoice(langCode);
-
-	  // 1. 裝置有對應語音包：優先使用本機朗讀，不走網路 fetch
-	  if (localVoice && "speechSynthesis" in window) {
-		const utter = new SpeechSynthesisUtterance(clean);
-		utter.voice = localVoice;
-		utter.lang = localVoice.lang || speechLocaleMap[langCode] || langCode;
-		utter.rate = langCode === "vi" ? 0.88 : 0.95;
-
-		popVoiceStatus.textContent = `本機語音朗讀中 (${localVoice.lang})`;
-		utter.onend = () => {
-		  if (token === speakToken) popVoiceStatus.textContent = "";
-		};
-		utter.onerror = () => {
-		  if (token === speakToken) {
-			speakWithOnlineFetch(clean, langCode, token);
-		  }
-		};
-
-		window.speechSynthesis.speak(utter);
-		return;
-	  }
-
-	  // 2. 裝置無對應語音包：才去線上 fetch 抓音訊
-	  await speakWithOnlineFetch(clean, langCode, token);
-	}
+        await audio.play();
+      } catch (err) {
+        if (token === speakToken) {
+          speakWithLocalTTS(clean, langCode);
+        }
+      }
+    }
 
     if ("speechSynthesis" in window) {
       window.speechSynthesis.onvoiceschanged = () => {
